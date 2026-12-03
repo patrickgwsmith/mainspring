@@ -90,7 +90,7 @@ Usage:
 Subcommands:
   inspect <domain[:port]>       Inspect TLS key exchange, full cert chain, DoH resolvers, SCTs, optional --pin/--spki & history (--data-dir)
   survey  <domain[:port]> ...   Concurrently audit multiple domains (args or stdin) and print a concise worst-first table
-  resolve <domain>              Compare DNS A/AAAA & DNSSEC algorithms across independent DoH resolvers (Cloudflare, Google, Quad9)
+  resolve <domain>              Compare DNS A/AAAA & DNSSEC algorithms across independent DoH resolvers (Cloudflare, Google, Quad9, Cisco)
   history [domain[:port]]       Show local observation timeline and detected changes (requires --data-dir)
 
 Exit codes:
@@ -1104,9 +1104,12 @@ func runResolve(ctx context.Context, args []string, stdout, stderr io.Writer, ho
 		}
 	} else {
 		report.WriteResolve(stdout, res)
-		if len(res.Findings) > 0 {
+		// Transport findings are about mainspring's own DoH connections, so
+		// they are shown here but never counted by inspect or survey.
+		findings := append(append([]model.Finding{}, res.Findings...), res.TransportFindings...)
+		if len(findings) > 0 {
 			fmt.Fprintln(stdout)
-			report.WriteFindings(stdout, res.Findings)
+			report.WriteFindings(stdout, findings)
 		}
 	}
 

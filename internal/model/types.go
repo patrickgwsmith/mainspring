@@ -198,6 +198,7 @@ type ResolverResult struct {
 	DNSSECValidated bool            `json:"dnssec_ad,omitempty"`
 	DNSSECAlgs      []DNSSECAlgInfo `json:"dnssec_algs,omitempty"`
 	DoHKeyExchange  string          `json:"doh_key_exchange,omitempty"`
+	DoHPostQuantum  bool            `json:"doh_post_quantum,omitempty"`
 }
 
 // ResolveSummary aggregates multi-resolver responses and quorum evaluation.
@@ -216,6 +217,10 @@ type ResolveSummary struct {
 	Disagreement   bool             `json:"disagreement"`
 	QuorumMet      bool             `json:"quorum_met"`
 	Findings       []Finding        `json:"findings,omitempty"`
+	// TransportFindings describe mainspring's own DoH connections to the
+	// resolvers (e.g. non-PQ key exchange). They say nothing about the queried
+	// domain, so inspect and survey do not count them.
+	TransportFindings []Finding `json:"transport_findings,omitempty"`
 }
 
 // PinCheckStatus reports how observed certificates matched an expected pin.

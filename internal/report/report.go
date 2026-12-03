@@ -413,8 +413,8 @@ func writeResolve(w io.Writer, res model.ResolveSummary, color bool) {
 		}
 		meta := []string{paint(fmt.Sprintf("AD=%v", r.DNSSECValidated), ansiDim, color)}
 		if r.DoHKeyExchange != "" {
-			kexCol := ansiDim
-			if strings.Contains(r.DoHKeyExchange, "MLKEM") {
+			kexCol := ansiYellow
+			if r.DoHPostQuantum {
 				kexCol = ansiGreen
 			}
 			meta = append(meta, paint("doh=", ansiDim, color)+paint(r.DoHKeyExchange, kexCol, color))

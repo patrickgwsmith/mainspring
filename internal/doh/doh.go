@@ -25,7 +25,9 @@ type ResolverSpec struct {
 	DialAddr   string // optional IP:port override so DoH does not depend on system DNS
 }
 
-// DefaultResolvers returns three independent IP-addressed DoH resolvers.
+// DefaultResolvers returns four independent IP-addressed DoH resolvers.
+// All are unfiltered endpoints: filtering resolvers return block-page IPs for
+// domains they consider malicious, which would show up as false disagreement.
 func DefaultResolvers() []ResolverSpec {
 	return []ResolverSpec{
 		{
@@ -42,9 +44,15 @@ func DefaultResolvers() []ResolverSpec {
 		},
 		{
 			Name:       "quad9",
-			Endpoint:   "https://9.9.9.9/dns-query",
-			ServerName: "dns.quad9.net",
-			DialAddr:   "9.9.9.9:443",
+			Endpoint:   "https://9.9.9.10/dns-query",
+			ServerName: "dns10.quad9.net",
+			DialAddr:   "9.9.9.10:443",
+		},
+		{
+			Name:       "cisco",
+			Endpoint:   "https://208.67.222.2/dns-query",
+			ServerName: "doh.sandbox.opendns.com",
+			DialAddr:   "208.67.222.2:443",
 		},
 	}
 }
@@ -137,9 +145,7 @@ func queryOneResolver(ctx context.Context, host string, spec ResolverSpec, opts 
 
 	// Query A
 	msgA, kexA, errA := doDoHQuery(ctx, client, spec.Endpoint, host, TypeA, true)
-	if kexA != "" {
-		res.DoHKeyExchange = kexA
-	}
+	recordDoHKex(&res, kexA)
 	if errA != nil {
 		errs = append(errs, "A: "+errA.Error())
 	} else {
@@ -159,9 +165,7 @@ func queryOneResolver(ctx context.Context, host string, spec ResolverSpec, opts 
 
 	// Query AAAA
 	msgAAAA, kexAAAA, errAAAA := doDoHQuery(ctx, client, spec.Endpoint, host, TypeAAAA, true)
-	if res.DoHKeyExchange == "" && kexAAAA != "" {
-		res.DoHKeyExchange = kexAAAA
-	}
+	recordDoHKex(&res, kexAAAA)
 	if errAAAA != nil {
 		errs = append(errs, "AAAA: "+errAAAA.Error())
 	} else {
@@ -216,6 +220,16 @@ func queryOneResolver(ctx context.Context, host string, spec ResolverSpec, opts 
 	return res
 }
 
+// recordDoHKex stores the key exchange negotiated on the DoH connection the
+// first time one is observed.
+func recordDoHKex(res *model.ResolverResult, kex *model.KeyExchangeInfo) {
+	if kex == nil || res.DoHKeyExchange != "" {
+		return
+	}
+	res.DoHKeyExchange = kex.Name
+	res.DoHPostQuantum = kex.PostQuantum
+}
+
 func buildDoHClient(spec ResolverSpec) *http.Client {
 	dialer := &net.Dialer{Timeout: 4 * time.Second}
 	tlsCfg := &tls.Config{
@@ -247,28 +261,28 @@ func buildDoHClient(spec ResolverSpec) *http.Client {
 	return &http.Client{Transport: tr}
 }
 
-func doDoHQuery(ctx context.Context, client *http.Client, endpoint, host string, qtype uint16, dnssecOK bool) (*DNSMessage, string, error) {
+func doDoHQuery(ctx context.Context, client *http.Client, endpoint, host string, qtype uint16, dnssecOK bool) (*DNSMessage, *model.KeyExchangeInfo, error) {
 	wire, err := EncodeQuery(0, host, qtype, dnssecOK)
 	if err != nil {
-		return nil, "", err
+		return nil, nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(wire))
 	if err != nil {
-		return nil, "", err
+		return nil, nil, err
 	}
 	req.Header.Set("Content-Type", "application/dns-message")
 	req.Header.Set("Accept", "application/dns-message")
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, "", err
+		return nil, nil, err
 	}
 	defer resp.Body.Close()
 
-	var kex string
+	var kex *model.KeyExchangeInfo
 	if resp.TLS != nil && resp.TLS.CurveID != 0 {
 		info, _ := cryptoaudit.AssessKeyExchange(resp.TLS.CurveID, cryptoaudit.DefaultPolicy())
-		kex = info.Name
+		kex = &info
 	}
 
 	if resp.StatusCode != http.StatusOK {
@@ -295,6 +309,14 @@ func analyzeResolution(summary *model.ResolveSummary) {
 	dnssecCritSeen := map[string]bool{}
 
 	for _, r := range summary.Resolvers {
+		if r.DoHKeyExchange != "" && !r.DoHPostQuantum {
+			summary.TransportFindings = append(summary.TransportFindings, model.Finding{
+				Code:     "DOH_KEX_NON_PQ",
+				Severity: model.SeverityWarn,
+				Scope:    "doh." + r.Name,
+				Message:  fmt.Sprintf("DoH connection to %s negotiated %s without ML-KEM; lookups recorded today could be decrypted later", r.Name, r.DoHKeyExchange),
+			})
+		}
 		if r.Error == "" && len(r.AllIPs) > 0 {
 			summary.HealthyCount++
 			healthySets = append(healthySets, r.AllIPs)

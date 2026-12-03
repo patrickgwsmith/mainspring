@@ -8,6 +8,8 @@ import (
 	"net"
 	"net/http"
 	"testing"
+
+	"github.com/patrickgwsmith/mainspring/internal/model"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -174,5 +176,30 @@ func TestResolveAllAgreementAndDisagreement(t *testing.T) {
 	})
 	if unmet.QuorumMet {
 		t.Fatalf("expected quorum unmet, got %+v", unmet)
+	}
+}
+
+func TestAnalyzeResolutionDoHTransportFindings(t *testing.T) {
+	summary := model.ResolveSummary{
+		QuorumRequired: 2,
+		Resolvers: []model.ResolverResult{
+			{Name: "cloudflare", AllIPs: []string{"192.0.2.1"}, DoHKeyExchange: "X25519MLKEM768", DoHPostQuantum: true},
+			{Name: "quad9", AllIPs: []string{"192.0.2.1"}, DoHKeyExchange: "X25519"},
+			{Name: "mock", AllIPs: []string{"192.0.2.1"}}, // no TLS observed: no finding
+		},
+	}
+	analyzeResolution(&summary)
+
+	if len(summary.TransportFindings) != 1 {
+		t.Fatalf("want 1 transport finding, got %+v", summary.TransportFindings)
+	}
+	f := summary.TransportFindings[0]
+	if f.Code != "DOH_KEX_NON_PQ" || f.Scope != "doh.quad9" || f.Severity != model.SeverityWarn {
+		t.Fatalf("unexpected finding: %+v", f)
+	}
+	for _, f := range summary.Findings {
+		if f.Code == "DOH_KEX_NON_PQ" {
+			t.Fatalf("transport finding leaked into domain findings: %+v", f)
+		}
 	}
 }

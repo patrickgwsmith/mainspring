@@ -29,7 +29,8 @@ import (
 const (
 	dohCloudflare = "https://1.1.1.1/dns-query"
 	dohGoogle     = "https://8.8.8.8/dns-query"
-	dohQuad9      = "https://9.9.9.9/dns-query"
+	dohQuad9      = "https://9.9.9.10/dns-query"
+	dohCisco      = "https://208.67.222.2/dns-query"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -231,6 +232,7 @@ func makeUniformDoHClient(hostToIP map[string]net.IP) *http.Client {
 		dohCloudflare: hostToIP,
 		dohGoogle:     hostToIP,
 		dohQuad9:      hostToIP,
+		dohCisco:      hostToIP,
 	})
 }
 
@@ -434,11 +436,11 @@ func TestMultiResolverCertDisagreementAndResolve(t *testing.T) {
 	fx1 := makeInMemoryTLSFixture(t, elliptic.P384(), []tls.CurveID{tls.X25519MLKEM768}, host, ip1, 10)
 	fx2 := makeInMemoryTLSFixture(t, elliptic.P384(), []tls.CurveID{tls.X25519MLKEM768}, host, ip2, 20)
 
-	// 1. resolve with 2/3 resolvers failing -> quorum unmet -> ExitTrustFailure (3)
+	// 1. resolve with 3/4 resolvers failing -> quorum unmet -> ExitTrustFailure (3)
 	failingHooks := Hooks{
 		DoHClient: makeMockDoHClient(map[string]net.IP{
 			dohCloudflare: ip1,
-			// google and quad9 missing -> HTTP 500
+			// google, quad9 and cisco missing -> HTTP 500
 		}),
 	}
 	var out, errBuf bytes.Buffer
@@ -447,12 +449,13 @@ func TestMultiResolverCertDisagreementAndResolve(t *testing.T) {
 		t.Fatalf("expected ExitTrustFailure(3) when resolver quorum unmet, got %d stdout=%s", code, out.String())
 	}
 
-	// 2. resolve with all 3 resolvers healthy -> ExitOK (0)
+	// 2. resolve with all 4 resolvers healthy -> ExitOK (0)
 	hooks := Hooks{
 		DoHClient: makeMockDoHClient(map[string]net.IP{
 			dohCloudflare: ip1,
 			dohGoogle:     ip1,
 			dohQuad9:      ip2,
+			dohCisco:      ip1,
 		}),
 		DialFunc: dialPipeTLS(map[string]*tls.Config{
 			"203.0.113.10:443": fx1.tlsCfg,
@@ -518,6 +521,12 @@ func TestSurveyMultiDomainWorstFirstTableAndJSON(t *testing.T) {
 			"weak.test.local":  weakIP,
 			"down.test.local":  downIP,
 			"split.test.local": splitIP2,
+		},
+		dohCisco: {
+			"good.test.local":  goodIP,
+			"weak.test.local":  weakIP,
+			"down.test.local":  downIP,
+			"split.test.local": splitIP1,
 		},
 	})
 

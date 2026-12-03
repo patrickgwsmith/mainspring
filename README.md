@@ -14,7 +14,7 @@ mainspring inspect example.com --pin <sha256-hex>   # check against an out-of-ba
 mainspring inspect example.com --connect-ip 203.0.113.10   # skip DNS, dial a known IP
 mainspring survey vercel.com cloudflare.com         # worst-first table for many domains
 cat domains.txt | mainspring survey                 # domains from stdin
-mainspring resolve example.com                      # compare Cloudflare, Google and Quad9 DoH answers
+mainspring resolve example.com                      # compare Cloudflare, Google, Quad9 and Cisco DoH answers
 mainspring inspect example.com --data-dir ./data    # record an observation to history
 mainspring history --data-dir ./data example.com    # show past observations and changes
 ```
@@ -28,7 +28,7 @@ Under a threat model where 256-bit elliptic curves (P-256, X25519, Ed25519) may 
 `mainspring` helps by:
 - **Auditing TLS key exchange**: verifies whether post-quantum hybrid key exchange (`X25519MLKEM768`, `SecP256r1MLKEM768`, or `SecP384r1MLKEM1024`) was negotiated and flags classical 256-bit ECC / non-PQ handshakes.
 - **Auditing the entire certificate chain** (leaf, intermediates, and verified root CA): flags P-256, Ed25519, DSA, weak RSA, and deprecated signatures; marks RSA-3072+ / P-384 / P-521 as interim stopgaps (or critical with `--strict-pqc`); recognizes FIPS 204 ML-DSA OIDs; parses embedded & TLS handshake RFC 6962 SCTs.
-- **Querying three independent DoH resolvers** (`cloudflare` `1.1.1.1`, `google` `8.8.8.8`, `quad9` `9.9.9.9`) directly over IP literals using RFC 8484 DNS wire format with majority quorum, DNSSEC RRSIG/DNSKEY algorithm inspection, and probing up to 4 resolved IPs (or bypassing DNS entirely with `--connect-ip`).
+- **Querying four independent, unfiltered DoH resolvers** (`cloudflare` `1.1.1.1`, `google` `8.8.8.8`, `quad9` `9.9.9.10`, `cisco` `208.67.222.2`) directly over IP literals using RFC 8484 DNS wire format with majority quorum, DNSSEC RRSIG/DNSKEY algorithm inspection, and probing up to 4 resolved IPs (or bypassing DNS entirely with `--connect-ip`).
 - **Anchoring trust in out-of-band SHA-256 pins**: pass `--pin` (leaf cert SHA-256) and/or `--spki` (leaf SPKI SHA-256) explicitly on `inspect`.
 - **Optional local observation history**: pass `--data-dir <dir>` on `inspect` or `survey` to append observations to `<dir>/history.jsonl` and highlight certificate, SPKI, key exchange, IP, and pin status changes (no implicit config directory or environment variable is used).
 
@@ -43,7 +43,7 @@ go build -o mainspring .
 ## Subcommands
 
 ### `inspect <domain[:port]>`
-Queries Cloudflare, Google, and Quad9 DoH resolvers (or dials `--connect-ip` directly), probes up to 4 resolved IPs, inspects the TLS handshake and full certificate chain, optionally verifies `--pin` / `--spki`, and records/diffs local history when `--data-dir` is provided.
+Queries Cloudflare, Google, Quad9, and Cisco DoH resolvers (or dials `--connect-ip` directly), probes up to 4 resolved IPs, inspects the TLS handshake and full certificate chain, optionally verifies `--pin` / `--spki`, and records/diffs local history when `--data-dir` is provided.
 
 Flags: `--json`, `--data-dir`, `--connect-ip`, `--strict-pqc`, `--pin`, `--spki`.
 
@@ -82,7 +82,7 @@ mainspring survey amazon.com anthropic.com apple.com chatgpt.com claude.ai \
 ```
 
 ### `resolve <domain>`
-Queries Cloudflare, Google, and Quad9 DoH resolvers and compares A/AAAA answers, IP agreement quorum, DoH TLS key exchange, and DNSSEC algorithms.
+Queries Cloudflare, Google, Quad9, and Cisco DoH resolvers and compares A/AAAA answers, IP agreement quorum, DoH TLS key exchange, and DNSSEC algorithms. A resolver whose DoH connection negotiates key exchange without ML-KEM gets a `DOH_KEX_NON_PQ` warning (`transport_findings` in `--json`). These warnings are about mainspring's own link to the resolver, not the domain, so they don't affect `inspect`/`survey` counts or exit codes.
 
 Flags: `--json`.
 

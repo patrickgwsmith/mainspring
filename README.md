@@ -81,8 +81,18 @@ mainspring survey abc.net.au aljazeera.com apnews.com axios.com bbc.com \
 ### Government & Public Services
 
 ```sh
-mainspring survey australia.gov.au canada.ca cisa.gov gov.uk \
-  service.nsw.gov.au usa.gov
+mainspring survey admin.ch aph.gov.au ato.gov.au australia.gov.au \
+  bankofengland.co.uk bsi.bund.de bund.de canada.ca cdc.gov cisa.gov \
+  congress.gov cyber.gc.ca cyber.gouv.fr cyber.gov.au defense.gov dhs.gov \
+  ecb.europa.eu enisa.europa.eu europa.eu fbi.gov fda.gov federalreserve.gov \
+  gob.mx gov.br gov.ie gov.sg gov.uk government.nl governo.it healthcare.gov \
+  house.gov imf.org india.gov.in irs.gov japan.go.jp justice.gov korea.kr \
+  lamoncloa.gob.es login.gov medicare.gov my.gov.au nasa.gov nato.int \
+  ncsc.gov.uk ncsc.govt.nz nhs.uk nih.gov nist.gov nsa.gov parliament.uk \
+  regeringen.se sec.gov senate.gov service-public.fr service.nsw.gov.au \
+  servicesaustralia.gov.au ssa.gov state.gov supremecourt.gov treasury.gov \
+  un.org usa.gov uscis.gov usps.com va.gov weather.gov whitehouse.gov \
+  who.int worldbank.org www.gov.il www.gov.za www.govt.nz
 ```
 
 ## Cheatsheet

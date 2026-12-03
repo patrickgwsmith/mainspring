@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"mainspring/internal/cryptoaudit"
-	"mainspring/internal/model"
+	"github.com/patrickgwsmith/mainspring/internal/cryptoaudit"
+	"github.com/patrickgwsmith/mainspring/internal/model"
 )
 
 // ProbePlan defines one concrete endpoint to dial.

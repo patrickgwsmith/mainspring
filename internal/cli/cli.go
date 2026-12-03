@@ -13,14 +13,15 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
-	"mainspring/internal/cryptoaudit"
-	"mainspring/internal/doh"
-	"mainspring/internal/model"
-	"mainspring/internal/probe"
-	"mainspring/internal/report"
-	"mainspring/internal/store"
+	"github.com/patrickgwsmith/mainspring/internal/cryptoaudit"
+	"github.com/patrickgwsmith/mainspring/internal/doh"
+	"github.com/patrickgwsmith/mainspring/internal/model"
+	"github.com/patrickgwsmith/mainspring/internal/probe"
+	"github.com/patrickgwsmith/mainspring/internal/report"
+	"github.com/patrickgwsmith/mainspring/internal/store"
 )
 
 // Exit codes
@@ -181,7 +182,13 @@ func runInspect(ctx context.Context, args []string, stdout, stderr io.Writer, ho
 			return ExitRuntimeError
 		}
 	}
+	var spin *report.Spinner
+	if !jsonOut {
+		label := fmt.Sprintf("Inspecting %s...", target.Display())
+		spin = report.StartSpinner(stderr, func() string { return label })
+	}
 	rep, obs, successCount := executeInspect(ctx, cfg, target, st, hooks)
+	spin.Stop()
 	if st != nil && successCount > 0 {
 		if err := st.AppendObservation(obs); err != nil {
 			fmt.Fprintf(stderr, "warning: could not record history: %v\n", err)
@@ -413,6 +420,18 @@ func runSurvey(ctx context.Context, args []string, stdout, stderr io.Writer, hoo
 	}
 
 	results := make([]surveyJobResult, len(targets))
+	var completed atomic.Int32
+	var spin *report.Spinner
+	if !jsonOut {
+		total := len(targets)
+		domainWord := "domains"
+		if total == 1 {
+			domainWord = "domain"
+		}
+		spin = report.StartSpinner(stderr, func() string {
+			return fmt.Sprintf("Surveying %d %s (%d/%d)...", total, domainWord, completed.Load(), total)
+		})
+	}
 	sem := make(chan struct{}, concurrency)
 	var wg sync.WaitGroup
 	for i, target := range targets {
@@ -427,9 +446,11 @@ func runSurvey(ctx context.Context, args []string, stdout, stderr io.Writer, hoo
 				obs:          obs,
 				successCount: successCount,
 			}
+			completed.Add(1)
 		}(i, target)
 	}
 	wg.Wait()
+	spin.Stop()
 
 	if st != nil {
 		for _, res := range results {
@@ -1065,10 +1086,16 @@ func runResolve(ctx context.Context, args []string, stdout, stderr io.Writer, ho
 		return ExitRuntimeError
 	}
 
+	var spin *report.Spinner
+	if !jsonOut {
+		label := fmt.Sprintf("Resolving %s...", target.Host)
+		spin = report.StartSpinner(stderr, func() string { return label })
+	}
 	res := doh.ResolveAll(ctx, target.Host, doh.Options{
 		Timeout:    defaultTimeout,
 		HTTPClient: hooks.DoHClient,
 	})
+	spin.Stop()
 
 	if jsonOut {
 		if err := report.WriteJSON(stdout, res); err != nil {
@@ -1078,10 +1105,8 @@ func runResolve(ctx context.Context, args []string, stdout, stderr io.Writer, ho
 	} else {
 		report.WriteResolve(stdout, res)
 		if len(res.Findings) > 0 {
-			fmt.Fprintf(stdout, "\nFindings (%d):\n", len(res.Findings))
-			for _, f := range res.Findings {
-				fmt.Fprintf(stdout, "  [%s] %s (%s) %s\n", strings.ToUpper(string(f.Severity)), f.Code, f.Scope, f.Message)
-			}
+			fmt.Fprintln(stdout)
+			report.WriteFindings(stdout, res.Findings)
 		}
 	}
 

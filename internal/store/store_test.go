@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"mainspring/internal/model"
+	"github.com/patrickgwsmith/mainspring/internal/model"
 )
 
 func TestOpenRequiresExplicitDir(t *testing.T) {

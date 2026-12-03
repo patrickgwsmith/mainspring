@@ -2,6 +2,25 @@
 
 A self-contained, zero-dependency Go CLI for inspecting TLS certificates, auditing post-quantum readiness, comparing independent DNS-over-HTTPS (DoH) resolvers, and anchoring trust in out-of-band SHA-256 fingerprint pins.
 
+```sh
+go install github.com/patrickgwsmith/mainspring@latest
+```
+
+## Cheatsheet
+
+```sh
+mainspring inspect example.com                      # full report for one domain
+mainspring inspect example.com --pin <sha256-hex>   # check against an out-of-band cert fingerprint
+mainspring inspect example.com --connect-ip 203.0.113.10   # skip DNS, dial a known IP
+mainspring survey vercel.com cloudflare.com         # worst-first table for many domains
+cat domains.txt | mainspring survey                 # domains from stdin
+mainspring resolve example.com                      # compare Cloudflare, Google and Quad9 DoH answers
+mainspring inspect example.com --data-dir ./data    # record an observation to history
+mainspring history --data-dir ./data example.com    # show past observations and changes
+```
+
+Add `--json` for machine-readable output and `--strict-pqc` to treat RSA/P-384 stopgaps as critical.
+
 ## Why
 
 Under a threat model where 256-bit elliptic curves (P-256, X25519, Ed25519) may be weakened or broken—and RSA / larger curves are only interim stopgaps—classical X.509 chains, Certificate Transparency logs, and DNSSEC signatures (frequently ECDSA P-256 alg 13 or RSA) cannot be treated as sole sources of trust.
@@ -15,7 +34,7 @@ Under a threat model where 256-bit elliptic curves (P-256, X25519, Ed25519) may 
 
 ## Build
 
-Requires Go 1.26+ (stdlib only, no external dependencies):
+Requires Go 1.26+ (stdlib only, no external dependencies). To build from a checkout:
 
 ```sh
 go build -o mainspring .
@@ -29,27 +48,27 @@ Queries Cloudflare, Google, and Quad9 DoH resolvers (or dials `--connect-ip` dir
 Flags: `--json`, `--data-dir`, `--connect-ip`, `--strict-pqc`, `--pin`, `--spki`.
 
 ```sh
-./mainspring inspect example.com
-./mainspring inspect example.com --json
-./mainspring inspect example.com --connect-ip 203.0.113.10 --pin <sha256-hex>
-./mainspring inspect example.com --strict-pqc --spki <sha256-hex>
+mainspring inspect example.com
+mainspring inspect example.com --json
+mainspring inspect example.com --connect-ip 203.0.113.10 --pin <sha256-hex>
+mainspring inspect example.com --strict-pqc --spki <sha256-hex>
 ```
 
 ### `survey <domain[:port]> [domain[:port]...]`
-Concurrently audits multiple domains (passed as arguments and/or piped via stdin) and outputs a concise, worst-first summary table showing negotiated key exchange, leaf public key, critical and warning counts, and the primary issue, followed by a one-line total. On a terminal, rows with critical findings are shown in red and rows with none in green; color is off when output is piped or `NO_COLOR` is set. Exits with the worst exit code across all surveyed domains (`3 > 2 > 1 > 0`).
+Concurrently audits multiple domains (passed as arguments and/or piped via stdin) and outputs a concise, worst-first summary table showing status glyphs, negotiated key exchange, leaf public key, critical and warning counts, and the primary issue, followed by a one-line footer. On an interactive terminal, a live progress spinner runs on `stderr` and per-cell semantic coloring highlights weak/post-quantum algorithms, counts, and issues while keeping domain names neutral and scaffolding muted; styling and progress are automatically disabled when output is piped or `NO_COLOR` is set. Exits with the worst exit code across all surveyed domains (`3 > 2 > 1 > 0`).
 
 Flags: `--json`, `--data-dir`, `--strict-pqc`.
 
 ```sh
-./mainspring survey vercel.com cloudflare.com render.com
-printf "vercel.com\ncloudflare.com\n" | ./mainspring survey
-./mainspring survey vercel.com cloudflare.com --json
+mainspring survey vercel.com cloudflare.com render.com
+printf "vercel.com\ncloudflare.com\n" | mainspring survey
+mainspring survey vercel.com cloudflare.com --json
 ```
 
 Survey common hosting platforms and CDNs:
 
 ```sh
-./mainspring survey akamai.com aws.amazon.com cloudflare.com digitalocean.com \
+mainspring survey akamai.com aws.amazon.com cloudflare.com digitalocean.com \
   fastly.com fly.io github.io google.com heroku.com hetzner.com netlify.com \
   pages.dev railway.com render.com supabase.com vercel.com workers.dev
 ```
@@ -57,7 +76,7 @@ Survey common hosting platforms and CDNs:
 Survey big tech and AI companies:
 
 ```sh
-./mainspring survey amazon.com anthropic.com apple.com chatgpt.com claude.ai \
+mainspring survey amazon.com anthropic.com apple.com chatgpt.com claude.ai \
   google.com meta.com microsoft.com mistral.ai netflix.com nvidia.com \
   openai.com perplexity.ai tesla.com x.ai
 ```
@@ -68,8 +87,8 @@ Queries Cloudflare, Google, and Quad9 DoH resolvers and compares A/AAAA answers,
 Flags: `--json`.
 
 ```sh
-./mainspring resolve example.com
-./mainspring resolve example.com --json
+mainspring resolve example.com
+mainspring resolve example.com --json
 ```
 
 ### `history --data-dir <dir> [domain[:port]]`
@@ -78,8 +97,8 @@ Displays local observations from `<dir>/history.jsonl` along with changes detect
 Flags: `--data-dir` (required), `--limit`, `--changes-only`, `--json`.
 
 ```sh
-./mainspring history --data-dir ./data example.com
-./mainspring history --data-dir ./data --changes-only --limit 50 --json
+mainspring history --data-dir ./data example.com
+mainspring history --data-dir ./data --changes-only --limit 50 --json
 ```
 
 ## Exit Codes

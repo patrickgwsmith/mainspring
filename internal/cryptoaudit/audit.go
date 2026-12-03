@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"mainspring/internal/model"
+	"github.com/patrickgwsmith/mainspring/internal/model"
 )
 
 // NIST FIPS 204 ML-DSA OIDs (2.16.840.1.101.3.4.3.{17,18,19}) and other PQC/classical OIDs.

@@ -4,7 +4,7 @@ import (
 	"context"
 	"os"
 
-	"mainspring/internal/cli"
+	"github.com/patrickgwsmith/mainspring/internal/cli"
 )
 
 func main() {

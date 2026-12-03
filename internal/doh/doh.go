@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"mainspring/internal/cryptoaudit"
-	"mainspring/internal/model"
+	"github.com/patrickgwsmith/mainspring/internal/cryptoaudit"
+	"github.com/patrickgwsmith/mainspring/internal/model"
 )
 
 // ResolverSpec defines a DoH resolver to query.

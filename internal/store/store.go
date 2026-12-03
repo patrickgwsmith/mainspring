@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"mainspring/internal/model"
+	"github.com/patrickgwsmith/mainspring/internal/model"
 )
 
 // Store manages append-only local observation history (history.jsonl).

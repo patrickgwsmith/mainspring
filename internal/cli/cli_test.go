@@ -22,8 +22,8 @@ import (
 	"testing"
 	"time"
 
-	"mainspring/internal/cryptoaudit"
-	"mainspring/internal/model"
+	"github.com/patrickgwsmith/mainspring/internal/cryptoaudit"
+	"github.com/patrickgwsmith/mainspring/internal/model"
 )
 
 const (
@@ -549,20 +549,29 @@ func TestSurveyMultiDomainWorstFirstTableAndJSON(t *testing.T) {
 
 	table := out.String()
 	lines := strings.Split(strings.TrimSuffix(table, "\n"), "\n")
-	if len(lines) != 7 {
-		t.Fatalf("expected 7 lines in survey table, got %d:\n%s", len(lines), table)
+	if len(lines) != 8 {
+		t.Fatalf("expected 8 lines in survey table, got %d:\n%s", len(lines), table)
 	}
-	if !strings.HasPrefix(lines[0], "DOMAIN") || !strings.HasSuffix(lines[0], "ISSUE") || strings.Contains(lines[0], "STATUS") || strings.Contains(lines[0], "PIN") {
+	if !strings.HasPrefix(lines[0], "  DOMAIN") || !strings.HasSuffix(lines[0], "ISSUE") || strings.Contains(lines[0], "STATUS") || strings.Contains(lines[0], "PIN") {
 		t.Fatalf("expected header line with rightmost ISSUE column and without STATUS/PIN, got %q", lines[0])
 	}
-	wantOrder := []string{"split.test.local", "weak.test.local", "down.test.local:8443", "good.test.local"}
-	for i, wantHost := range wantOrder {
-		if !strings.HasPrefix(lines[i+1], wantHost+" ") {
-			t.Errorf("row %d: expected %q first, got %q", i, wantHost, lines[i+1])
+	wantOrder := []struct {
+		glyph string
+		host  string
+	}{
+		{"✗", "split.test.local"},
+		{"✗", "weak.test.local"},
+		{"✗", "down.test.local:8443"},
+		{"✓", "good.test.local"},
+	}
+	for i, want := range wantOrder {
+		prefix := want.glyph + " " + want.host + " "
+		if !strings.HasPrefix(lines[i+2], prefix) {
+			t.Errorf("row %d: expected prefix %q, got %q", i, prefix, lines[i+2])
 		}
 	}
-	if !strings.Contains(lines[6], "Total: 4 domains | 1 ok, 1 flagged, 1 trust, 1 error |") || !strings.Contains(lines[6], "(exit 3)") {
-		t.Errorf("unexpected total line: %q", lines[6])
+	if !strings.Contains(lines[7], "✗ 4 domains · 1 ok, 1 flagged, 1 trust, 1 error ·") || !strings.Contains(lines[7], "exit 3") {
+		t.Errorf("unexpected total line: %q", lines[7])
 	}
 
 	// Verify 3 reachable observations were recorded in history

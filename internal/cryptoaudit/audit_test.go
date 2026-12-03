@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"mainspring/internal/model"
+	"github.com/patrickgwsmith/mainspring/internal/model"
 )
 
 func makeSelfSignedCert(t *testing.T, pub crypto.PublicKey, priv crypto.Signer, notBefore, notAfter time.Time, extraExts []pkix.Extension) *x509.Certificate {

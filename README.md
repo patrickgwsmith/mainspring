@@ -32,6 +32,30 @@ mainspring survey akamai.com aws.amazon.com cloudflare.com digitalocean.com \
   pages.dev railway.com render.com supabase.com vercel.com workers.dev
 ```
 
+### APIs & Package Registries
+
+Unlike the other sections, these are the endpoints that package managers, SDKs and build tools actually connect to.
+
+```sh
+mainspring survey acme-v02.api.letsencrypt.org api.anthropic.com \
+  api.cloudflare.com api.github.com api.mistral.ai api.nuget.org \
+  api.openai.com api.sendgrid.com api.stripe.com api.telegram.org \
+  api.twilio.com api.vercel.com archive.ubuntu.com auth.docker.io \
+  cdn.jsdelivr.net cdnjs.cloudflare.com codeload.github.com crates.io \
+  deb.debian.org dl.google.com dynamodb.us-east-1.amazonaws.com \
+  ec2.us-east-1.amazonaws.com esm.sh files.pythonhosted.org \
+  fonts.googleapis.com formulae.brew.sh gcr.io \
+  generativelanguage.googleapis.com ghcr.io graph.microsoft.com hex.pm \
+  huggingface.co index.crates.io jsr.io lambda.us-east-1.amazonaws.com \
+  login.microsoftonline.com management.azure.com mcr.microsoft.com nodejs.org \
+  oauth2.googleapis.com objects.githubusercontent.com proxy.golang.org \
+  public.ecr.aws pypi.org quay.io raw.githubusercontent.com \
+  registry-1.docker.io registry.npmjs.org registry.yarnpkg.com \
+  repo.maven.apache.org repo.packagist.org repo1.maven.org rubygems.org \
+  s3.amazonaws.com static.crates.io storage.googleapis.com sts.amazonaws.com \
+  sum.golang.org unpkg.com www.googleapis.com
+```
+
 ### Finance & Payments
 
 ```sh

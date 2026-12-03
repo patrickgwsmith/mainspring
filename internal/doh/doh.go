@@ -8,7 +8,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"sort"
 	"strings"
 	"sync"
@@ -18,10 +17,10 @@ import (
 	"mainspring/internal/model"
 )
 
-// ResolverSpec defines a DNS or DoH resolver to query.
+// ResolverSpec defines a DoH resolver to query.
 type ResolverSpec struct {
 	Name       string
-	Endpoint   string // "system" or "https://..."
+	Endpoint   string // "https://..."
 	ServerName string // optional TLS SNI override when Endpoint uses an IP literal
 	DialAddr   string // optional IP:port override so DoH does not depend on system DNS
 }
@@ -50,56 +49,12 @@ func DefaultResolvers() []ResolverSpec {
 	}
 }
 
-// ParseResolverList converts a comma-separated list of resolver names or URLs into specs.
-func ParseResolverList(spec string) ([]ResolverSpec, error) {
-	if strings.TrimSpace(spec) == "" {
-		return DefaultResolvers(), nil
-	}
-	known := map[string]ResolverSpec{}
-	for _, r := range DefaultResolvers() {
-		known[r.Name] = r
-	}
-	known["system"] = ResolverSpec{Name: "system", Endpoint: "system"}
-
-	parts := strings.Split(spec, ",")
-	var out []ResolverSpec
-	for _, raw := range parts {
-		item := strings.TrimSpace(raw)
-		if item == "" {
-			continue
-		}
-		lower := strings.ToLower(item)
-		if r, ok := known[lower]; ok {
-			out = append(out, r)
-			continue
-		}
-		if strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "http://") {
-			u, err := url.Parse(item)
-			if err != nil || u.Host == "" {
-				return nil, fmt.Errorf("invalid DoH resolver URL %q", item)
-			}
-			out = append(out, ResolverSpec{
-				Name:     u.Host,
-				Endpoint: item,
-			})
-			continue
-		}
-		return nil, fmt.Errorf("unknown resolver %q (use cloudflare, google, quad9, system, or an https:// DoH URL)", item)
-	}
-	if len(out) == 0 {
-		return nil, fmt.Errorf("no resolvers specified")
-	}
-	return out, nil
-}
-
 // Options configures multi-resolver queries.
 type Options struct {
-	Resolvers        []ResolverSpec
-	Timeout          time.Duration
-	Quorum           int // 0 => majority of resolvers (at least 2 if >=2 resolvers, else 1)
-	CheckDNSSECAlgs  bool
-	HTTPClient       *http.Client // optional override for testing
-	AllowDisagreeIPs bool         // if false, IP set disagreement is flagged as warning/critical
+	Resolvers  []ResolverSpec
+	Timeout    time.Duration
+	Quorum     int          // 0 => majority of resolvers (at least 2 if >=2 resolvers, else 1)
+	HTTPClient *http.Client // optional override for testing
 }
 
 // ResolveAll queries all configured resolvers concurrently and computes agreement & quorum.
@@ -110,7 +65,7 @@ func ResolveAll(ctx context.Context, host string, opts Options) model.ResolveSum
 	}
 	timeout := opts.Timeout
 	if timeout <= 0 {
-		timeout = 6 * time.Second
+		timeout = 8 * time.Second
 	}
 	quorumReq := opts.Quorum
 	if quorumReq <= 0 {
@@ -172,26 +127,6 @@ func queryOneResolver(ctx context.Context, host string, spec ResolverSpec, opts 
 		Endpoint: spec.Endpoint,
 	}
 
-	if spec.Endpoint == "system" {
-		ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-		res.LatencyMS = time.Since(start).Milliseconds()
-		if err != nil {
-			res.Error = err.Error()
-			return res
-		}
-		for _, ipa := range ips {
-			if v4 := ipa.IP.To4(); v4 != nil {
-				res.A = appendUnique(res.A, v4.String())
-			} else {
-				res.AAAA = appendUnique(res.AAAA, ipa.IP.String())
-			}
-		}
-		sort.Strings(res.A)
-		sort.Strings(res.AAAA)
-		res.AllIPs = mergeSorted(res.A, res.AAAA)
-		return res
-	}
-
 	client := opts.HTTPClient
 	if client == nil {
 		client = buildDoHClient(spec)
@@ -244,8 +179,8 @@ func queryOneResolver(ctx context.Context, host string, spec ResolverSpec, opts 
 		}
 	}
 
-	// Optional DNSKEY query on apex/host to inspect DNSSEC algorithms
-	if opts.CheckDNSSECAlgs && (errA == nil || errAAAA == nil) {
+	// Query DNSKEY on apex/host to inspect DNSSEC algorithms
+	if errA == nil || errAAAA == nil {
 		if msgKey, _, errK := doDoHQuery(ctx, client, spec.Endpoint, host, TypeDNSKEY, true); errK == nil {
 			for _, rr := range msgKey.Answers {
 				if alg, ok := ParseDNSKEYAlgorithm(rr); ok {

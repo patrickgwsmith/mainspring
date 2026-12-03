@@ -11,7 +11,6 @@ import (
 	"crypto/x509/pkix"
 	"encoding/binary"
 	"encoding/json"
-	"encoding/pem"
 	"fmt"
 	"io"
 	"math/big"
@@ -19,11 +18,18 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"mainspring/internal/cryptoaudit"
 	"mainspring/internal/model"
+)
+
+const (
+	dohCloudflare = "https://1.1.1.1/dns-query"
+	dohGoogle     = "https://8.8.8.8/dns-query"
+	dohQuad9      = "https://9.9.9.9/dns-query"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -33,9 +39,9 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 type inMemoryTLSFixture struct {
-	cert      *x509.Certificate
-	caPEMPath string
-	tlsCfg    *tls.Config
+	cert   *x509.Certificate
+	caCert *x509.Certificate
+	tlsCfg *tls.Config
 }
 
 func makeInMemoryTLSFixture(t *testing.T, curve elliptic.Curve, curves []tls.CurveID, host string, ip net.IP, serial int64) inMemoryTLSFixture {
@@ -88,12 +94,6 @@ func makeInMemoryTLSFixture(t *testing.T, curve elliptic.Curve, curves []tls.Cur
 		t.Fatal(err)
 	}
 
-	caPath := filepath.Join(t.TempDir(), "ca.pem")
-	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER})
-	if err := os.WriteFile(caPath, pemBytes, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
 	tlsCfg := &tls.Config{
 		Certificates: []tls.Certificate{{
 			Certificate: [][]byte{leafDER},
@@ -104,14 +104,22 @@ func makeInMemoryTLSFixture(t *testing.T, curve elliptic.Curve, curves []tls.Cur
 	}
 
 	return inMemoryTLSFixture{
-		cert:      leafCert,
-		caPEMPath: caPath,
-		tlsCfg:    tlsCfg,
+		cert:   leafCert,
+		caCert: caCert,
+		tlsCfg: tlsCfg,
 	}
 }
 
-func dialPipeTLS(configsByAddr map[string]*tls.Config) func(ctx context.Context, vantage, addr string) (net.Conn, error) {
-	return func(ctx context.Context, vantage, addr string) (net.Conn, error) {
+func makeRootPool(fixtures ...inMemoryTLSFixture) *x509.CertPool {
+	pool := x509.NewCertPool()
+	for _, fx := range fixtures {
+		pool.AddCert(fx.caCert)
+	}
+	return pool
+}
+
+func dialPipeTLS(configsByAddr map[string]*tls.Config) func(ctx context.Context, addr string) (net.Conn, error) {
+	return func(ctx context.Context, addr string) (net.Conn, error) {
 		cfg, ok := configsByAddr[addr]
 		if !ok {
 			return nil, fmt.Errorf("no in-memory TLS server for %s", addr)
@@ -132,8 +140,8 @@ func makeMockDoHClient(urlToIP map[string]net.IP) *http.Client {
 			ip, ok := urlToIP[r.URL.String()]
 			if !ok {
 				return &http.Response{
-					StatusCode: http.StatusNotFound,
-					Body:       io.NopCloser(bytes.NewBufferString("unknown resolver")),
+					StatusCode: http.StatusInternalServerError,
+					Body:       io.NopCloser(bytes.NewBufferString("resolver error")),
 					Header:     make(http.Header),
 				}, nil
 			}
@@ -151,7 +159,7 @@ func makeMockDoHClient(urlToIP map[string]net.IP) *http.Client {
 			binary.BigEndian.PutUint16(hdr[2:4], 0x8180)
 			binary.BigEndian.PutUint16(hdr[4:6], 1)
 			var ans []byte
-			if qtype == 1 {
+			if qtype == 1 && ip != nil {
 				ip4 := ip.To4()
 				binary.BigEndian.PutUint16(hdr[6:8], 1)
 				ans = append([]byte{0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4}, ip4...)
@@ -169,7 +177,98 @@ func makeMockDoHClient(urlToIP map[string]net.IP) *http.Client {
 	}
 }
 
-func TestEndToEndPinVerifyInspectHistory(t *testing.T) {
+func makeMockDoHClientByHost(urlHostToIP map[string]map[string]net.IP) *http.Client {
+	return &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			byHost, ok := urlHostToIP[r.URL.String()]
+			if !ok {
+				return &http.Response{
+					StatusCode: http.StatusInternalServerError,
+					Body:       io.NopCloser(bytes.NewBufferString("resolver error")),
+					Header:     make(http.Header),
+				}, nil
+			}
+			q, _ := io.ReadAll(r.Body)
+			id := binary.BigEndian.Uint16(q[0:2])
+			var labels []string
+			off := 12
+			for off < len(q) && q[off] != 0 {
+				n := int(q[off])
+				labels = append(labels, string(q[off+1:off+1+n]))
+				off += 1 + n
+			}
+			qname := strings.ToLower(strings.Join(labels, "."))
+			qEnd := off + 5
+			qtype := binary.BigEndian.Uint16(q[off+1 : off+3])
+
+			hdr := make([]byte, 12)
+			binary.BigEndian.PutUint16(hdr[0:2], id)
+			binary.BigEndian.PutUint16(hdr[2:4], 0x8180)
+			binary.BigEndian.PutUint16(hdr[4:6], 1)
+			var ans []byte
+			if qtype == 1 {
+				if ip, found := byHost[qname]; found && ip != nil {
+					ip4 := ip.To4()
+					binary.BigEndian.PutUint16(hdr[6:8], 1)
+					ans = append([]byte{0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4}, ip4...)
+				}
+			}
+			out := append(hdr, q[12:qEnd]...)
+			out = append(out, ans...)
+			h := make(http.Header)
+			h.Set("Content-Type", "application/dns-message")
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(bytes.NewReader(out)),
+				Header:     h,
+			}, nil
+		}),
+	}
+}
+
+func makeUniformDoHClient(hostToIP map[string]net.IP) *http.Client {
+	return makeMockDoHClientByHost(map[string]map[string]net.IP{
+		dohCloudflare: hostToIP,
+		dohGoogle:     hostToIP,
+		dohQuad9:      hostToIP,
+	})
+}
+
+func TestRemovedSubcommandsAndFlagsRejected(t *testing.T) {
+	cases := [][]string{
+		{"verify", "example.com"},
+		{"pin", "add", "example.com"},
+		{"inspect", "example.com", "--expected-pin", "abc"},
+		{"inspect", "example.com", "--expected-spki", "abc"},
+		{"inspect", "example.com", "--resolvers", "cloudflare"},
+		{"inspect", "example.com", "--quorum", "2"},
+		{"inspect", "example.com", "--max-ips", "2"},
+		{"inspect", "example.com", "--vantage", "direct"},
+		{"inspect", "example.com", "--ca-file", "ca.pem"},
+		{"inspect", "example.com", "--fail-on-warn"},
+		{"inspect", "example.com", "--require-ip-agreement"},
+		{"inspect", "example.com", "--no-record"},
+		{"inspect", "example.com", "--dnssec=false"},
+		{"inspect", "example.com", "--timeout", "5s"},
+		{"survey", "example.com", "--concurrency", "2"},
+		{"survey", "example.com", "--resolvers", "none"},
+		{"survey", "example.com", "--no-record"},
+		{"resolve", "example.com", "--resolvers", "cloudflare"},
+		{"resolve", "example.com", "--require-exact-match"},
+		{"resolve", "example.com", "--fail-on-warn"},
+		{"resolve", "example.com", "--timeout", "5s"},
+	}
+
+	for _, args := range cases {
+		var out, errBuf bytes.Buffer
+		code := Run(context.Background(), args, &out, &errBuf)
+		if code != ExitRuntimeError {
+			t.Errorf("args %v: expected ExitRuntimeError(1), got %d (stdout=%q stderr=%q)", args, code, out.String(), errBuf.String())
+		}
+	}
+}
+
+func TestEndToEndInspectPinSPKIAndHistory(t *testing.T) {
 	dataDir := t.TempDir()
 	host := "app.test.local"
 	ip := net.ParseIP("203.0.113.10")
@@ -177,50 +276,17 @@ func TestEndToEndPinVerifyInspectHistory(t *testing.T) {
 	fx := makeInMemoryTLSFixture(t, elliptic.P384(), []tls.CurveID{tls.X25519MLKEM768}, host, ip, 1)
 	hooks := Hooks{
 		DialFunc: dialPipeTLS(map[string]*tls.Config{"203.0.113.10:443": fx.tlsCfg}),
+		RootCAs:  makeRootPool(fx),
 	}
 	leafFP := cryptoaudit.CertSHA256(fx.cert)
+	spkiFP := cryptoaudit.SPKISHA256(fx.cert)
 
-	// Unpinned verify MUST fail with exit 3
+	// Inspect with explicit --pin -> MUST exit 0 and negotiate X25519MLKEM768
 	var out, errBuf bytes.Buffer
 	code := RunWithHooks(context.Background(), []string{
-		"verify", host,
+		"inspect", host,
 		"--connect-ip", "203.0.113.10",
-		"--ca-file", fx.caPEMPath,
-		"--data-dir", dataDir,
-		"--json",
-	}, &out, &errBuf, hooks)
-	if code != ExitTrustFailure {
-		t.Fatalf("expected ExitTrustFailure(3) for unpinned verify, got %d stderr=%s stdout=%s", code, errBuf.String(), out.String())
-	}
-
-	// pin add without --sha256 MUST fail (no blind TOFU)
-	out.Reset()
-	errBuf.Reset()
-	code = Run(context.Background(), []string{"pin", "add", host, "--data-dir", dataDir}, &out, &errBuf)
-	if code != ExitRuntimeError {
-		t.Fatalf("expected ExitRuntimeError(1) for pin add without fingerprint, got %d", code)
-	}
-
-	// Enroll out-of-band pin
-	out.Reset()
-	errBuf.Reset()
-	code = Run(context.Background(), []string{
-		"pin", "add", host,
-		"--sha256", leafFP,
-		"--source", "out-of-band test fixture",
-		"--data-dir", dataDir,
-	}, &out, &errBuf)
-	if code != ExitOK {
-		t.Fatalf("pin add failed: code=%d stderr=%s", code, errBuf.String())
-	}
-
-	// Verify pinned target -> MUST exit 0 and negotiate X25519MLKEM768
-	out.Reset()
-	errBuf.Reset()
-	code = RunWithHooks(context.Background(), []string{
-		"verify", host,
-		"--connect-ip", "203.0.113.10",
-		"--ca-file", fx.caPEMPath,
+		"--pin", leafFP,
 		"--data-dir", dataDir,
 		"--json",
 	}, &out, &errBuf, hooks)
@@ -229,56 +295,78 @@ func TestEndToEndPinVerifyInspectHistory(t *testing.T) {
 	}
 	var rep model.InspectReport
 	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
-		t.Fatalf("unmarshal verify JSON: %v", err)
+		t.Fatalf("unmarshal inspect JSON: %v", err)
 	}
-	if rep.PinCheck.Status != "match" || !rep.Probes[0].KeyExchange.PostQuantum || rep.Probes[0].KeyExchange.Name != "X25519MLKEM768" {
-		t.Fatalf("unexpected verify report: pin=%+v kex=%+v", rep.PinCheck, rep.Probes[0].KeyExchange)
+	if rep.PinCheck == nil || rep.PinCheck.Status != "match" || rep.PinCheck.PinOrigin != "flag" || !rep.Probes[0].KeyExchange.PostQuantum || rep.Probes[0].KeyExchange.Name != "X25519MLKEM768" {
+		t.Fatalf("unexpected inspect report: pin=%+v kex=%+v", rep.PinCheck, rep.Probes[0].KeyExchange)
 	}
 
-	// Verify with --strict-pqc -> MUST exit 2 because P-384 is a classical stopgap
+	// Inspect with --spki -> MUST exit 0 on match
 	out.Reset()
 	errBuf.Reset()
 	code = RunWithHooks(context.Background(), []string{
-		"verify", host,
+		"inspect", host,
 		"--connect-ip", "203.0.113.10",
-		"--ca-file", fx.caPEMPath,
-		"--data-dir", dataDir,
+		"--spki", spkiFP,
+	}, &out, &errBuf, hooks)
+	if code != ExitOK {
+		t.Fatalf("expected ExitOK(0) for matching --spki, got %d stderr=%s stdout=%s", code, errBuf.String(), out.String())
+	}
+
+	// Inspect with wrong --spki -> MUST exit 3
+	out.Reset()
+	errBuf.Reset()
+	code = RunWithHooks(context.Background(), []string{
+		"inspect", host,
+		"--connect-ip", "203.0.113.10",
+		"--spki", "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+	}, &out, &errBuf, hooks)
+	if code != ExitTrustFailure {
+		t.Fatalf("expected ExitTrustFailure(3) for --spki mismatch, got %d", code)
+	}
+
+	// Inspect with --strict-pqc -> MUST exit 2 because P-384 is a classical stopgap
+	out.Reset()
+	errBuf.Reset()
+	code = RunWithHooks(context.Background(), []string{
+		"inspect", host,
+		"--connect-ip", "203.0.113.10",
+		"--pin", leafFP,
 		"--strict-pqc",
 	}, &out, &errBuf, hooks)
 	if code != ExitPolicyFlag {
 		t.Fatalf("expected ExitPolicyFlag(2) with --strict-pqc on P-384, got %d", code)
 	}
 
-	// Verify with wrong --expected-pin -> MUST exit 3
+	// Inspect with wrong --pin -> MUST exit 3
 	out.Reset()
 	errBuf.Reset()
 	code = RunWithHooks(context.Background(), []string{
-		"verify", host,
+		"inspect", host,
 		"--connect-ip", "203.0.113.10",
-		"--ca-file", fx.caPEMPath,
-		"--data-dir", dataDir,
-		"--expected-pin", "0000000000000000000000000000000000000000000000000000000000000000",
+		"--pin", "0000000000000000000000000000000000000000000000000000000000000000",
 	}, &out, &errBuf, hooks)
 	if code != ExitTrustFailure {
-		t.Fatalf("expected ExitTrustFailure(3) for pin mismatch, got %d", code)
+		t.Fatalf("expected ExitTrustFailure(3) for --pin mismatch, got %d", code)
 	}
 
-	// Simulate certificate rotation and confirm history diff detects it
+	// Simulate certificate rotation and confirm history diff detects it (and --pin flags mismatch)
 	fx2 := makeInMemoryTLSFixture(t, elliptic.P384(), []tls.CurveID{tls.X25519MLKEM768}, host, ip, 2)
 	hooks2 := Hooks{
 		DialFunc: dialPipeTLS(map[string]*tls.Config{"203.0.113.10:443": fx2.tlsCfg}),
+		RootCAs:  makeRootPool(fx2),
 	}
 	out.Reset()
 	errBuf.Reset()
 	code = RunWithHooks(context.Background(), []string{
 		"inspect", host,
 		"--connect-ip", "203.0.113.10",
-		"--ca-file", fx2.caPEMPath,
+		"--pin", leafFP,
 		"--data-dir", dataDir,
 		"--json",
 	}, &out, &errBuf, hooks2)
 	if code != ExitTrustFailure {
-		t.Fatalf("expected ExitTrustFailure(3) after unexpected cert rotation against stored pin, got %d", code)
+		t.Fatalf("expected ExitTrustFailure(3) after unexpected cert rotation against --pin, got %d", code)
 	}
 	var rotRep model.InspectReport
 	if err := json.Unmarshal(out.Bytes(), &rotRep); err != nil {
@@ -309,15 +397,15 @@ func TestFlagsP256AndNonPQKex(t *testing.T) {
 	fx := makeInMemoryTLSFixture(t, elliptic.P256(), []tls.CurveID{tls.X25519}, host, ip, 3)
 	hooks := Hooks{
 		DialFunc: dialPipeTLS(map[string]*tls.Config{"203.0.113.20:443": fx.tlsCfg}),
+		RootCAs:  makeRootPool(fx),
 	}
 	leafFP := cryptoaudit.CertSHA256(fx.cert)
 
 	var out, errBuf bytes.Buffer
 	code := RunWithHooks(context.Background(), []string{
-		"verify", host,
+		"inspect", host,
 		"--connect-ip", "203.0.113.20",
-		"--ca-file", fx.caPEMPath,
-		"--expected-pin", leafFP,
+		"--pin", leafFP,
 		"--data-dir", dataDir,
 		"--json",
 	}, &out, &errBuf, hooks)
@@ -346,37 +434,44 @@ func TestMultiResolverCertDisagreementAndResolve(t *testing.T) {
 	fx1 := makeInMemoryTLSFixture(t, elliptic.P384(), []tls.CurveID{tls.X25519MLKEM768}, host, ip1, 10)
 	fx2 := makeInMemoryTLSFixture(t, elliptic.P384(), []tls.CurveID{tls.X25519MLKEM768}, host, ip2, 20)
 
-	dohClient := makeMockDoHClient(map[string]net.IP{
-		"https://r1.mock/dns-query": ip1,
-		"https://r2.mock/dns-query": ip2,
-	})
+	// 1. resolve with 2/3 resolvers failing -> quorum unmet -> ExitTrustFailure (3)
+	failingHooks := Hooks{
+		DoHClient: makeMockDoHClient(map[string]net.IP{
+			dohCloudflare: ip1,
+			// google and quad9 missing -> HTTP 500
+		}),
+	}
+	var out, errBuf bytes.Buffer
+	code := RunWithHooks(context.Background(), []string{"resolve", host, "--json"}, &out, &errBuf, failingHooks)
+	if code != ExitTrustFailure {
+		t.Fatalf("expected ExitTrustFailure(3) when resolver quorum unmet, got %d stdout=%s", code, out.String())
+	}
 
+	// 2. resolve with all 3 resolvers healthy -> ExitOK (0)
 	hooks := Hooks{
-		DoHClient: dohClient,
+		DoHClient: makeMockDoHClient(map[string]net.IP{
+			dohCloudflare: ip1,
+			dohGoogle:     ip1,
+			dohQuad9:      ip2,
+		}),
 		DialFunc: dialPipeTLS(map[string]*tls.Config{
 			"203.0.113.10:443": fx1.tlsCfg,
 			"203.0.113.20:443": fx2.tlsCfg,
 		}),
+		RootCAs: makeRootPool(fx1, fx2),
+	}
+	out.Reset()
+	errBuf.Reset()
+	code = RunWithHooks(context.Background(), []string{"resolve", host, "--json"}, &out, &errBuf, hooks)
+	if code != ExitOK {
+		t.Fatalf("expected ExitOK(0) when majority quorum met on resolve, got %d stdout=%s", code, out.String())
 	}
 
-	// 1. resolve with --require-exact-match returns ExitTrustFailure (3)
-	var out, errBuf bytes.Buffer
-	code := RunWithHooks(context.Background(), []string{
-		"resolve", host,
-		"--resolvers", "https://r1.mock/dns-query,https://r2.mock/dns-query",
-		"--require-exact-match",
-		"--json",
-	}, &out, &errBuf, hooks)
-	if code != ExitTrustFailure {
-		t.Fatalf("expected ExitTrustFailure(3) for disagreeing resolvers with --require-exact-match, got %d stdout=%s", code, out.String())
-	}
-
-	// 2. inspect across both resolvers probes BOTH IPs and detects CERT_DISAGREEMENT -> ExitTrustFailure (3)
+	// 3. inspect across default resolvers probes BOTH IPs and detects CERT_DISAGREEMENT -> ExitTrustFailure (3)
 	out.Reset()
 	errBuf.Reset()
 	code = RunWithHooks(context.Background(), []string{
 		"inspect", host,
-		"--resolvers", "https://r1.mock/dns-query,https://r2.mock/dns-query",
 		"--data-dir", t.TempDir(),
 		"--json",
 	}, &out, &errBuf, hooks)
@@ -389,5 +484,263 @@ func TestMultiResolverCertDisagreementAndResolve(t *testing.T) {
 	}
 	if rep.CertAgreement || len(rep.DistinctLeaves) != 2 {
 		t.Fatalf("expected 2 distinct leaves and CertAgreement=false, got agree=%v leaves=%v", rep.CertAgreement, rep.DistinctLeaves)
+	}
+}
+
+func TestSurveyMultiDomainWorstFirstTableAndJSON(t *testing.T) {
+	dataDir := t.TempDir()
+	goodIP := net.ParseIP("203.0.113.11")
+	weakIP := net.ParseIP("203.0.113.12")
+	downIP := net.ParseIP("203.0.113.13")
+	splitIP1 := net.ParseIP("203.0.113.14")
+	splitIP2 := net.ParseIP("203.0.113.15")
+
+	goodFx := makeInMemoryTLSFixture(t, elliptic.P384(), []tls.CurveID{tls.X25519MLKEM768}, "good.test.local", goodIP, 31)
+	weakFx := makeInMemoryTLSFixture(t, elliptic.P256(), []tls.CurveID{tls.X25519}, "weak.test.local", weakIP, 32)
+	splitFx1 := makeInMemoryTLSFixture(t, elliptic.P384(), []tls.CurveID{tls.X25519MLKEM768}, "split.test.local", splitIP1, 33)
+	splitFx2 := makeInMemoryTLSFixture(t, elliptic.P384(), []tls.CurveID{tls.X25519MLKEM768}, "split.test.local", splitIP2, 34)
+
+	dohClient := makeMockDoHClientByHost(map[string]map[string]net.IP{
+		dohCloudflare: {
+			"good.test.local":  goodIP,
+			"weak.test.local":  weakIP,
+			"down.test.local":  downIP,
+			"split.test.local": splitIP1,
+		},
+		dohGoogle: {
+			"good.test.local":  goodIP,
+			"weak.test.local":  weakIP,
+			"down.test.local":  downIP,
+			"split.test.local": splitIP1,
+		},
+		dohQuad9: {
+			"good.test.local":  goodIP,
+			"weak.test.local":  weakIP,
+			"down.test.local":  downIP,
+			"split.test.local": splitIP2,
+		},
+	})
+
+	hooks := Hooks{
+		DoHClient: dohClient,
+		RootCAs:   makeRootPool(goodFx, weakFx, splitFx1, splitFx2),
+		DialFunc: dialPipeTLS(map[string]*tls.Config{
+			"203.0.113.11:443": goodFx.tlsCfg,
+			"203.0.113.12:443": weakFx.tlsCfg,
+			"203.0.113.14:443": splitFx1.tlsCfg,
+			"203.0.113.15:443": splitFx2.tlsCfg,
+			// 203.0.113.13:8443 intentionally missing -> dial error
+		}),
+	}
+
+	// 1. Table output with scrambled input order -> must sort worst-first and exit 3
+	var out, errBuf bytes.Buffer
+	code := RunWithHooks(context.Background(), []string{
+		"survey",
+		"good.test.local",
+		"down.test.local:8443",
+		"weak.test.local",
+		"split.test.local",
+		"--data-dir", dataDir,
+	}, &out, &errBuf, hooks)
+	if code != ExitTrustFailure {
+		t.Fatalf("expected ExitTrustFailure(3), got %d stderr=%s stdout=\n%s", code, errBuf.String(), out.String())
+	}
+
+	table := out.String()
+	lines := strings.Split(strings.TrimSuffix(table, "\n"), "\n")
+	if len(lines) != 7 {
+		t.Fatalf("expected 7 lines in survey table, got %d:\n%s", len(lines), table)
+	}
+	if !strings.HasPrefix(lines[0], "DOMAIN") || strings.Contains(lines[0], "PIN") {
+		t.Fatalf("expected header line without PIN column, got %q", lines[0])
+	}
+	wantOrder := []string{"split.test.local", "weak.test.local", "down.test.local:8443", "good.test.local"}
+	for i, wantHost := range wantOrder {
+		if !strings.HasPrefix(lines[i+1], wantHost+" ") {
+			t.Errorf("row %d: expected %q first, got %q", i, wantHost, lines[i+1])
+		}
+	}
+	if !strings.Contains(lines[6], "Total: 4 domains | 1 ok, 1 flagged, 1 trust, 1 error |") || !strings.Contains(lines[6], "(exit 3)") {
+		t.Errorf("unexpected total line: %q", lines[6])
+	}
+
+	// Verify 3 reachable observations were recorded in history
+	out.Reset()
+	errBuf.Reset()
+	if hCode := Run(context.Background(), []string{"history", "--data-dir", dataDir, "--json"}, &out, &errBuf); hCode != ExitOK {
+		t.Fatalf("history failed: %d %s", hCode, errBuf.String())
+	}
+	var hist []map[string]any
+	if err := json.Unmarshal(out.Bytes(), &hist); err != nil {
+		t.Fatalf("unmarshal history: %v", err)
+	}
+	if len(hist) != 3 {
+		t.Fatalf("expected 3 recorded observations for reachable targets, got %d", len(hist))
+	}
+
+	// 2. JSON output (stateless without --data-dir)
+	out.Reset()
+	errBuf.Reset()
+	code = RunWithHooks(context.Background(), []string{
+		"survey",
+		"good.test.local",
+		"down.test.local:8443",
+		"weak.test.local",
+		"split.test.local",
+		"--json",
+	}, &out, &errBuf, hooks)
+	if code != ExitTrustFailure {
+		t.Fatalf("expected ExitTrustFailure(3) for JSON survey, got %d", code)
+	}
+
+	if strings.Contains(out.String(), `"pin_status"`) || strings.Contains(out.String(), `"pin_check"`) {
+		t.Fatalf("survey JSON should not contain pin fields:\n%s", out.String())
+	}
+
+	var srep model.SurveyReport
+	if err := json.Unmarshal(out.Bytes(), &srep); err != nil {
+		t.Fatalf("unmarshal survey JSON: %v\n%s", err, out.String())
+	}
+	if srep.ExitCode != ExitTrustFailure || srep.Totals.Total != 4 || srep.Totals.Passed != 1 || srep.Totals.Flagged != 1 || srep.Totals.TrustFailed != 1 || srep.Totals.Errors != 1 {
+		t.Fatalf("unexpected survey totals: exit=%d totals=%+v", srep.ExitCode, srep.Totals)
+	}
+	if len(srep.Targets) != 4 {
+		t.Fatalf("expected 4 rows, got %d", len(srep.Targets))
+	}
+	if srep.Targets[0].DisplayTarget != "split.test.local" || srep.Targets[0].Status != "TRUST" || srep.Targets[0].Report.CertAgreement {
+		t.Errorf("unexpected row 0: %+v", srep.Targets[0])
+	}
+	if srep.Targets[1].DisplayTarget != "weak.test.local" || srep.Targets[1].Status != "FLAG" || srep.Targets[1].KeyExchange != "X25519" || srep.Targets[1].LeafKey != "ECDSA P-256" || srep.Targets[1].CriticalCount < 2 {
+		t.Errorf("unexpected row 1: %+v", srep.Targets[1])
+	}
+	if srep.Targets[2].DisplayTarget != "down.test.local:8443" || srep.Targets[2].Status != "ERR" || srep.Targets[2].KeyExchange != "-" || srep.Targets[2].LeafKey != "-" || srep.Targets[2].Error == "" {
+		t.Errorf("unexpected row 2: %+v", srep.Targets[2])
+	}
+	if srep.Targets[3].DisplayTarget != "good.test.local" || srep.Targets[3].Status != "OK" || srep.Targets[3].KeyExchange != "X25519MLKEM768" || srep.Targets[3].LeafKey != "ECDSA P-384" || !srep.Targets[3].PostQuantum {
+		t.Errorf("unexpected row 3: %+v", srep.Targets[3])
+	}
+}
+
+func TestSurveyStdinCommentsDedupAndStrictPQC(t *testing.T) {
+	dataDir := t.TempDir()
+	ipA := net.ParseIP("203.0.113.41")
+	ipB := net.ParseIP("203.0.113.42")
+	fxA := makeInMemoryTLSFixture(t, elliptic.P384(), []tls.CurveID{tls.X25519MLKEM768}, "a.test.local", ipA, 41)
+	fxB := makeInMemoryTLSFixture(t, elliptic.P384(), []tls.CurveID{tls.X25519MLKEM768}, "b.test.local", ipB, 42)
+
+	stdinData := strings.NewReader("# production hosts\n\na.test.local\nhttps://a.test.local:443/ # duplicate\nb.test.local\n")
+	hooks := Hooks{
+		DoHClient: makeUniformDoHClient(map[string]net.IP{
+			"a.test.local": ipA,
+			"b.test.local": ipB,
+		}),
+		RootCAs: makeRootPool(fxA, fxB),
+		DialFunc: dialPipeTLS(map[string]*tls.Config{
+			"203.0.113.41:443": fxA.tlsCfg,
+			"203.0.113.42:443": fxB.tlsCfg,
+		}),
+		Stdin: stdinData,
+	}
+
+	var out, errBuf bytes.Buffer
+	code := RunWithHooks(context.Background(), []string{
+		"survey",
+		"--data-dir", dataDir,
+		"--json",
+	}, &out, &errBuf, hooks)
+	if code != ExitOK {
+		t.Fatalf("expected ExitOK(0) for passing stdin survey, got %d stderr=%s stdout=%s", code, errBuf.String(), out.String())
+	}
+
+	var srep model.SurveyReport
+	if err := json.Unmarshal(out.Bytes(), &srep); err != nil {
+		t.Fatalf("unmarshal JSON: %v", err)
+	}
+	if srep.Totals.Total != 2 || srep.Totals.Passed != 2 {
+		t.Fatalf("expected 2 deduplicated passing targets, got %+v", srep.Totals)
+	}
+
+	// Explicit "-" mixed with positional arg + --strict-pqc -> ExitPolicyFlag(2)
+	hooks.Stdin = strings.NewReader("b.test.local\n")
+	out.Reset()
+	errBuf.Reset()
+	code = RunWithHooks(context.Background(), []string{
+		"survey", "a.test.local", "-",
+		"--strict-pqc",
+	}, &out, &errBuf, hooks)
+	if code != ExitPolicyFlag {
+		t.Fatalf("expected ExitPolicyFlag(2) under --strict-pqc, got %d stdout=%s", code, out.String())
+	}
+
+	// Empty stdin with no args -> ExitRuntimeError(1)
+	hooks.Stdin = strings.NewReader("   # comment only\n")
+	out.Reset()
+	errBuf.Reset()
+	code = RunWithHooks(context.Background(), []string{"survey"}, &out, &errBuf, hooks)
+	if code != ExitRuntimeError {
+		t.Fatalf("expected ExitRuntimeError(1) for empty survey target list, got %d", code)
+	}
+}
+
+func TestHistoryDisabledWithoutDataDirAndIgnoresEnv(t *testing.T) {
+	envDataDir := t.TempDir()
+	xdgDir := t.TempDir()
+	homeDir := t.TempDir()
+	t.Setenv("MAINSPRING_DATA_DIR", envDataDir)
+	t.Setenv("XDG_CONFIG_HOME", xdgDir)
+	t.Setenv("HOME", homeDir)
+
+	host := "stateless.test.local"
+	ip := net.ParseIP("203.0.113.55")
+	fx := makeInMemoryTLSFixture(t, elliptic.P384(), []tls.CurveID{tls.X25519MLKEM768}, host, ip, 55)
+	hooks := Hooks{
+		DoHClient: makeUniformDoHClient(map[string]net.IP{host: ip}),
+		RootCAs:   makeRootPool(fx),
+		DialFunc: dialPipeTLS(map[string]*tls.Config{
+			"203.0.113.55:443": fx.tlsCfg,
+		}),
+	}
+
+	// inspect without --data-dir must succeed and write nothing to env/config dirs
+	var out, errBuf bytes.Buffer
+	code := RunWithHooks(context.Background(), []string{
+		"inspect", host,
+		"--connect-ip", "203.0.113.55",
+		"--json",
+	}, &out, &errBuf, hooks)
+	if code != ExitOK {
+		t.Fatalf("expected ExitOK(0) for inspect without --data-dir, got %d stderr=%s stdout=%s", code, errBuf.String(), out.String())
+	}
+
+	// survey without --data-dir must succeed and write nothing to env/config dirs
+	out.Reset()
+	errBuf.Reset()
+	code = RunWithHooks(context.Background(), []string{
+		"survey", host,
+	}, &out, &errBuf, hooks)
+	if code != ExitOK {
+		t.Fatalf("expected ExitOK(0) for survey without --data-dir, got %d stderr=%s stdout=%s", code, errBuf.String(), out.String())
+	}
+
+	for _, candidate := range []string{
+		filepath.Join(envDataDir, "history.jsonl"),
+		filepath.Join(xdgDir, "mainspring", "history.jsonl"),
+		filepath.Join(homeDir, ".config", "mainspring", "history.jsonl"),
+	} {
+		if _, err := os.Stat(candidate); !os.IsNotExist(err) {
+			t.Errorf("unexpected history file created without --data-dir at %s (err=%v)", candidate, err)
+		}
+	}
+
+	// history without --data-dir must fail with ExitRuntimeError(1) even when env vars are set
+	out.Reset()
+	errBuf.Reset()
+	code = Run(context.Background(), []string{"history"}, &out, &errBuf)
+	if code != ExitRuntimeError {
+		t.Fatalf("expected ExitRuntimeError(1) for history without --data-dir, got %d stderr=%s", code, errBuf.String())
+	}
+	if !strings.Contains(errBuf.String(), "--data-dir") {
+		t.Errorf("expected stderr to mention --data-dir, got %q", errBuf.String())
 	}
 }

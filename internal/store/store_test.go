@@ -7,48 +7,23 @@ import (
 	"mainspring/internal/model"
 )
 
-func TestPinsNoBlindTOFUAndRotation(t *testing.T) {
-	st := Open(t.TempDir())
-	target, _ := model.ParseTarget("example.com")
-	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+func TestOpenRequiresExplicitDir(t *testing.T) {
+	t.Setenv("MAINSPRING_DATA_DIR", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 
-	// Refuses empty fingerprint
-	if _, err := st.AddPin(target, "", "", "oops", "", now); err == nil {
-		t.Fatal("expected error when enrolling pin without out-of-band SHA-256")
+	if _, err := Open(""); err == nil {
+		t.Fatal("expected error from Open(\"\") even when env vars are set")
 	}
-
-	fp1 := "1111111111111111111111111111111111111111111111111111111111111111"
-	fp2 := "2222222222222222222222222222222222222222222222222222222222222222"
-
-	p1, err := st.AddPin(target, fp1, "", "verified via ops phone call", "initial", now)
-	if err != nil {
-		t.Fatalf("AddPin 1: %v", err)
-	}
-	if p1.CertSHA256 != fp1 {
-		t.Fatalf("unexpected fp1: %s", p1.CertSHA256)
-	}
-
-	p2, err := st.AddPin(target, fp2, "", "signed rotation notice", "rotated", now.Add(time.Hour))
-	if err != nil {
-		t.Fatalf("AddPin 2: %v", err)
-	}
-	if len(p2.Previous) != 1 || p2.Previous[0].CertSHA256 != fp1 {
-		t.Fatalf("expected previous pin version recorded, got %+v", p2.Previous)
-	}
-
-	got, err := st.GetPin(target)
-	if err != nil || got == nil || got.CertSHA256 != fp2 {
-		t.Fatalf("GetPin mismatch: %+v err=%v", got, err)
-	}
-
-	removed, err := st.RemovePin(target)
-	if err != nil || !removed {
-		t.Fatalf("RemovePin failed: removed=%v err=%v", removed, err)
+	if _, err := Open("   "); err == nil {
+		t.Fatal("expected error from Open(\"   \")")
 	}
 }
 
 func TestHistoryAndDiff(t *testing.T) {
-	st := Open(t.TempDir())
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	t0 := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
 
 	obs1 := model.Observation{
@@ -85,5 +60,13 @@ func TestHistoryAndDiff(t *testing.T) {
 	diff := DiffObservations(loaded[0], loaded[1])
 	if !diff.Changed || len(diff.Changes) < 4 {
 		t.Fatalf("expected multiple changes, got %+v", diff)
+	}
+
+	// Empty PinStatus (e.g. from survey) should not report a spurious pin status diff.
+	obsSurvey := obs1
+	obsSurvey.Command = "survey"
+	obsSurvey.PinStatus = ""
+	if d := DiffObservations(obs1, obsSurvey); d.Changed {
+		t.Fatalf("expected no change when comparing pinless survey observation, got %+v", d)
 	}
 }

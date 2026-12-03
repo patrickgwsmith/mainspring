@@ -9,9 +9,9 @@ Under a threat model where 256-bit elliptic curves (P-256, X25519, Ed25519) may 
 `mainspring` helps by:
 - **Auditing TLS key exchange**: verifies whether post-quantum hybrid key exchange (`X25519MLKEM768`, `SecP256r1MLKEM768`, or `SecP384r1MLKEM1024`) was negotiated and flags classical 256-bit ECC / non-PQ handshakes.
 - **Auditing the entire certificate chain** (leaf, intermediates, and verified root CA): flags P-256, Ed25519, DSA, weak RSA, and deprecated signatures; marks RSA-3072+ / P-384 / P-521 as interim stopgaps (or critical with `--strict-pqc`); recognizes FIPS 204 ML-DSA OIDs; parses embedded & TLS handshake RFC 6962 SCTs.
-- **Querying multiple independent DoH resolvers** (`cloudflare` `1.1.1.1`, `google` `8.8.8.8`, `quad9` `9.9.9.9`, plus custom `https://` DoH URLs) directly over IP literals using RFC 8484 DNS wire format, inspecting DNSSEC RRSIG/DNSKEY algorithms, checking quorum/disagreement, and probing resolved IPs across resolvers and optional HTTP CONNECT proxy vantage points (`--vantage`).
-- **Anchoring trust in out-of-band SHA-256 pins**: `pin add` requires an explicitly supplied `--sha256` and/or `--spki-sha256` fingerprint (refusing blind TOFU from the network) and keeps rotation history.
-- **Recording local observations over time**: appends every inspection to `history.jsonl` and highlights certificate, SPKI, key exchange, IP, and pin status changes.
+- **Querying three independent DoH resolvers** (`cloudflare` `1.1.1.1`, `google` `8.8.8.8`, `quad9` `9.9.9.9`) directly over IP literals using RFC 8484 DNS wire format with majority quorum, DNSSEC RRSIG/DNSKEY algorithm inspection, and probing up to 4 resolved IPs (or bypassing DNS entirely with `--connect-ip`).
+- **Anchoring trust in out-of-band SHA-256 pins**: pass `--pin` (leaf cert SHA-256) and/or `--spki` (leaf SPKI SHA-256) explicitly on `inspect`.
+- **Optional local observation history**: pass `--data-dir <dir>` on `inspect` or `survey` to append observations to `<dir>/history.jsonl` and highlight certificate, SPKI, key exchange, IP, and pin status changes (no implicit config directory or environment variable is used).
 
 ## Build
 
@@ -24,47 +24,46 @@ go build -o mainspring .
 ## Subcommands
 
 ### `inspect <domain[:port]>`
-Fetches DNS across multiple DoH resolvers, probes resolved IPs, inspects the TLS handshake and full certificate chain, checks any stored/flag pin, and records the observation locally.
+Queries Cloudflare, Google, and Quad9 DoH resolvers (or dials `--connect-ip` directly), probes up to 4 resolved IPs, inspects the TLS handshake and full certificate chain, optionally verifies `--pin` / `--spki`, and records/diffs local history when `--data-dir` is provided.
+
+Flags: `--json`, `--data-dir`, `--connect-ip`, `--strict-pqc`, `--pin`, `--spki`.
 
 ```sh
 ./mainspring inspect example.com
 ./mainspring inspect example.com --json
-./mainspring inspect example.com --vantage direct,http://127.0.0.1:8080
-./mainspring inspect example.com --strict-pqc --expected-pin <sha256-hex>
+./mainspring inspect example.com --connect-ip 203.0.113.10 --pin <sha256-hex>
+./mainspring inspect example.com --strict-pqc --spki <sha256-hex>
 ```
 
-### `verify <domain[:port]>`
-Strict verification mode: requires an out-of-band pin (from the local store or `--expected-pin` / `--expected-spki`), certificate agreement across all probed IPs/vantages, resolver quorum, post-quantum hybrid key exchange, and no critical chain findings.
+### `survey <domain[:port]> [domain[:port]...]`
+Concurrently audits multiple domains (passed as arguments and/or piped via stdin) and outputs a concise, worst-first summary table showing status, negotiated key exchange, leaf public key, and critical and warning counts, followed by a one-line total. Exits with the worst exit code across all surveyed domains (`3 > 2 > 1 > 0`).
+
+Flags: `--json`, `--data-dir`, `--strict-pqc`.
 
 ```sh
-./mainspring verify example.com
-./mainspring verify example.com --require-ip-agreement --strict-pqc
+./mainspring survey vercel.com cloudflare.com render.com
+printf "vercel.com\ncloudflare.com\n" | ./mainspring survey
+./mainspring survey vercel.com cloudflare.com --json
 ```
 
 ### `resolve <domain>`
-Queries multiple independent DoH resolvers and compares A/AAAA answers, IP agreement quorum, DoH TLS key exchange, and DNSSEC algorithms.
+Queries Cloudflare, Google, and Quad9 DoH resolvers and compares A/AAAA answers, IP agreement quorum, DoH TLS key exchange, and DNSSEC algorithms.
+
+Flags: `--json`.
 
 ```sh
 ./mainspring resolve example.com
-./mainspring resolve example.com --resolvers cloudflare,google,quad9 --require-exact-match --json
+./mainspring resolve example.com --json
 ```
 
-### `pin <add|list|show|remove>`
-Manages out-of-band SHA-256 certificate and SPKI pins stored in `~/.config/mainspring/pins.json` (or `$MAINSPRING_DATA_DIR` / `--data-dir`).
+### `history --data-dir <dir> [domain[:port]]`
+Displays local observations from `<dir>/history.jsonl` along with changes detected between consecutive observations.
+
+Flags: `--data-dir` (required), `--limit`, `--changes-only`, `--json`.
 
 ```sh
-./mainspring pin add example.com --sha256 <64-hex-chars> --source "verified out-of-band with ops"
-./mainspring pin list
-./mainspring pin show example.com
-./mainspring pin remove example.com
-```
-
-### `history [domain[:port]]`
-Displays local observations from `history.jsonl` along with changes detected between consecutive observations.
-
-```sh
-./mainspring history example.com
-./mainspring history --changes-only --limit 50 --json
+./mainspring history --data-dir ./data example.com
+./mainspring history --data-dir ./data --changes-only --limit 50 --json
 ```
 
 ## Exit Codes
@@ -72,6 +71,6 @@ Displays local observations from `history.jsonl` along with changes detected bet
 | Code | Meaning |
 | --- | --- |
 | `0` | All checks passed |
-| `1` | Usage, configuration, or runtime/network error |
-| `2` | Cryptographic or policy finding (non-PQ key exchange, P-256/Ed25519 in chain, invalid/expired cert, or `--fail-on-warn`) |
-| `3` | Trust violation (pin mismatch, unpinned in `verify`, cert disagreement across resolvers/vantages, or resolver quorum failure) |
+| `1` | Usage or runtime/network error |
+| `2` | Cryptographic or policy finding (non-PQ key exchange, P-256/Ed25519 in chain, invalid/expired cert) |
+| `3` | Trust violation (pin mismatch, cert disagreement across resolvers, or DNS resolver quorum failure) |

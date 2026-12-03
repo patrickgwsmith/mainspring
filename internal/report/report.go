@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"time"
 
@@ -41,30 +42,32 @@ func shortFP(fp string) string {
 	return fp[:16] + "..." + fp[len(fp)-8:]
 }
 
-// WriteInspect writes a human-readable report for inspect or verify.
+// WriteInspect writes a human-readable report for inspect.
 func WriteInspect(w io.Writer, rep model.InspectReport) {
 	fmt.Fprintf(w, "=== mainspring %s: %s ===\n", rep.Mode, rep.Target.Canonical())
 	fmt.Fprintf(w, "Time:    %s\n", rep.Timestamp.UTC().Format(time.RFC3339))
 	fmt.Fprintf(w, "Summary: %s (exit %d)\n", rep.Summary, rep.ExitCode)
 
 	// Pin status
-	fmt.Fprintf(w, "\nPin Status: %s", strings.ToUpper(rep.PinCheck.Status))
-	if rep.PinCheck.PinOrigin != "" && rep.PinCheck.PinOrigin != "none" {
-		fmt.Fprintf(w, " (origin: %s", rep.PinCheck.PinOrigin)
-		if rep.PinCheck.PinSource != "" {
-			fmt.Fprintf(w, ", source: %s", rep.PinCheck.PinSource)
+	if rep.PinCheck != nil {
+		fmt.Fprintf(w, "\nPin Status: %s", strings.ToUpper(rep.PinCheck.Status))
+		if rep.PinCheck.PinOrigin != "" && rep.PinCheck.PinOrigin != "none" {
+			fmt.Fprintf(w, " (origin: %s", rep.PinCheck.PinOrigin)
+			if rep.PinCheck.PinSource != "" {
+				fmt.Fprintf(w, ", source: %s", rep.PinCheck.PinSource)
+			}
+			fmt.Fprintf(w, ")")
 		}
-		fmt.Fprintf(w, ")")
-	}
-	fmt.Fprintln(w)
-	if rep.PinCheck.Message != "" {
-		fmt.Fprintf(w, "  %s\n", rep.PinCheck.Message)
-	}
-	if rep.PinCheck.ExpectedCertSHA256 != "" {
-		fmt.Fprintf(w, "  Expected Cert SHA-256: %s\n", rep.PinCheck.ExpectedCertSHA256)
-	}
-	if rep.PinCheck.ExpectedSPKISHA256 != "" {
-		fmt.Fprintf(w, "  Expected SPKI SHA-256: %s\n", rep.PinCheck.ExpectedSPKISHA256)
+		fmt.Fprintln(w)
+		if rep.PinCheck.Message != "" {
+			fmt.Fprintf(w, "  %s\n", rep.PinCheck.Message)
+		}
+		if rep.PinCheck.ExpectedCertSHA256 != "" {
+			fmt.Fprintf(w, "  Expected Cert SHA-256: %s\n", rep.PinCheck.ExpectedCertSHA256)
+		}
+		if rep.PinCheck.ExpectedSPKISHA256 != "" {
+			fmt.Fprintf(w, "  Expected SPKI SHA-256: %s\n", rep.PinCheck.ExpectedSPKISHA256)
+		}
 	}
 
 	// DNS Resolution
@@ -81,7 +84,7 @@ func WriteInspect(w io.Writer, rep model.InspectReport) {
 		if len(p.ResolverSources) > 0 {
 			src = fmt.Sprintf(" resolvers=[%s]", strings.Join(p.ResolverSources, ","))
 		}
-		fmt.Fprintf(w, "\n  Probe #%d: %s via %s%s (%dms)\n", i+1, p.DialAddress, p.Vantage, src, p.LatencyMS)
+		fmt.Fprintf(w, "\n  Probe #%d: %s%s (%dms)\n", i+1, p.DialAddress, src, p.LatencyMS)
 		if p.Error != "" {
 			fmt.Fprintf(w, "    [CRITICAL] Error: %s\n", p.Error)
 			continue
@@ -186,32 +189,6 @@ func WriteResolve(w io.Writer, res model.ResolveSummary) {
 	}
 }
 
-// WritePins writes a human-readable list of out-of-band pins.
-func WritePins(w io.Writer, pins []model.PinEntry) {
-	if len(pins) == 0 {
-		fmt.Fprintln(w, "No pins stored.")
-		return
-	}
-	for _, p := range pins {
-		fmt.Fprintf(w, "%s\n", p.Target)
-		if p.CertSHA256 != "" {
-			fmt.Fprintf(w, "  Cert SHA-256: %s\n", p.CertSHA256)
-		}
-		if p.SPKISHA256 != "" {
-			fmt.Fprintf(w, "  SPKI SHA-256: %s\n", p.SPKISHA256)
-		}
-		fmt.Fprintf(w, "  Source:       %s\n", p.Source)
-		if p.Note != "" {
-			fmt.Fprintf(w, "  Note:         %s\n", p.Note)
-		}
-		fmt.Fprintf(w, "  Updated:      %s", p.UpdatedAt.UTC().Format(time.RFC3339))
-		if len(p.Previous) > 0 {
-			fmt.Fprintf(w, " (%d prior version(s))", len(p.Previous))
-		}
-		fmt.Fprintln(w)
-	}
-}
-
 // WriteHistory writes a human-readable timeline of observations with diffs.
 func WriteHistory(w io.Writer, entries []model.Observation, diffs []model.ObservationDiff) {
 	if len(entries) == 0 {
@@ -223,10 +200,14 @@ func WriteHistory(w io.Writer, entries []model.Observation, diffs []model.Observ
 		for j, fp := range obs.LeafSHA256s {
 			leaves[j] = shortFP(fp)
 		}
+		pin := obs.PinStatus
+		if pin == "" {
+			pin = "-"
+		}
 		fmt.Fprintf(w, "%s  %-26s  pin=%-8s  kex=[%s]  leaf=[%s]  crit=%d warn=%d\n",
 			obs.Timestamp.UTC().Format(time.RFC3339),
 			obs.Target,
-			obs.PinStatus,
+			pin,
 			strings.Join(obs.KeyExchanges, ","),
 			strings.Join(leaves, ","),
 			obs.CriticalCount,
@@ -238,4 +219,109 @@ func WriteHistory(w io.Writer, entries []model.Observation, diffs []model.Observ
 			}
 		}
 	}
+}
+
+// WriteSurvey writes a concise, worst-first multi-domain summary table and a one-line total.
+func WriteSurvey(w io.Writer, rep model.SurveyReport) {
+	if len(rep.Targets) == 0 {
+		fmt.Fprintln(w, "No targets surveyed.")
+		return
+	}
+
+	headers := []string{"DOMAIN", "STATUS", "KEY EXCHANGE", "LEAF KEY", "CRIT", "WARN"}
+	rightAlign := []bool{false, false, false, false, true, true}
+	widths := make([]int, len(headers))
+	for i, h := range headers {
+		widths[i] = len(h)
+	}
+
+	rows := make([][]string, len(rep.Targets))
+	for i, r := range rep.Targets {
+		domain := r.DisplayTarget
+		if domain == "" {
+			domain = r.Target
+		}
+		kex := r.KeyExchange
+		if kex == "" {
+			kex = "-"
+		}
+		leafKey := r.LeafKey
+		if leafKey == "" {
+			leafKey = "-"
+		}
+		row := []string{
+			domain,
+			r.Status,
+			kex,
+			leafKey,
+			strconv.Itoa(r.CriticalCount),
+			strconv.Itoa(r.WarnCount),
+		}
+		rows[i] = row
+		for j, cell := range row {
+			if len(cell) > widths[j] {
+				widths[j] = len(cell)
+			}
+		}
+	}
+
+	writeTableRow(w, headers, widths, rightAlign)
+	for _, row := range rows {
+		writeTableRow(w, row, widths, rightAlign)
+	}
+
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, formatSurveyTotal(rep.Totals, rep.ExitCode))
+}
+
+func writeTableRow(w io.Writer, cols []string, widths []int, rightAlign []bool) {
+	var b strings.Builder
+	for i, cell := range cols {
+		if i > 0 {
+			b.WriteString("  ")
+		}
+		isLast := i == len(cols)-1
+		pad := widths[i] - len(cell)
+		if rightAlign[i] {
+			if pad > 0 {
+				b.WriteString(strings.Repeat(" ", pad))
+			}
+			b.WriteString(cell)
+		} else {
+			b.WriteString(cell)
+			if !isLast && pad > 0 {
+				b.WriteString(strings.Repeat(" ", pad))
+			}
+		}
+	}
+	fmt.Fprintln(w, b.String())
+}
+
+func formatSurveyTotal(t model.SurveyTotals, exitCode int) string {
+	domainWord := "domains"
+	if t.Total == 1 {
+		domainWord = "domain"
+	}
+	warnWord := "warnings"
+	if t.Warnings == 1 {
+		warnWord = "warning"
+	}
+
+	outcomes := []string{
+		fmt.Sprintf("%d ok", t.Passed),
+		fmt.Sprintf("%d flagged", t.Flagged),
+	}
+	if t.TrustFailed > 0 {
+		outcomes = append(outcomes, fmt.Sprintf("%d trust", t.TrustFailed))
+	}
+	if t.Errors > 0 {
+		errWord := "errors"
+		if t.Errors == 1 {
+			errWord = "error"
+		}
+		outcomes = append(outcomes, fmt.Sprintf("%d %s", t.Errors, errWord))
+	}
+
+	return fmt.Sprintf("Total: %d %s | %s | %d critical, %d %s (exit %d)",
+		t.Total, domainWord, strings.Join(outcomes, ", "), t.Critical, t.Warnings, warnWord, exitCode)
 }

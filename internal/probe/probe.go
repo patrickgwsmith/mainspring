@@ -1,18 +1,12 @@
 package probe
 
 import (
-	"bufio"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/base64"
 	"fmt"
 	"net"
-	"net/http"
-	"net/url"
-	"os"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -22,7 +16,6 @@ import (
 
 // ProbePlan defines one concrete endpoint to dial.
 type ProbePlan struct {
-	Vantage         string   // "direct" or proxy URL like "http://127.0.0.1:8080"
 	DialAddress     string   // ip:port or host:port
 	ServerName      string   // SNI and hostname verification name
 	ResolverSources []string // which resolvers returned this IP
@@ -34,20 +27,7 @@ type Options struct {
 	Policy   cryptoaudit.Policy
 	RootCAs  *x509.CertPool
 	Now      time.Time
-	DialFunc func(ctx context.Context, vantage, addr string) (net.Conn, error)
-}
-
-// LoadRootCAs loads PEM certificates from a file into an x509.CertPool.
-func LoadRootCAs(path string) (*x509.CertPool, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM(data) {
-		return nil, fmt.Errorf("no valid PEM certificates found in %s", path)
-	}
-	return pool, nil
+	DialFunc func(ctx context.Context, addr string) (net.Conn, error)
 }
 
 // RunPlans executes all probe plans concurrently and returns results in the same order.
@@ -77,13 +57,7 @@ func ProbeOne(ctx context.Context, plan ProbePlan, opts Options) model.ProbeResu
 		now = time.Now().UTC()
 	}
 
-	vantage := plan.Vantage
-	if vantage == "" {
-		vantage = "direct"
-	}
-
 	res := model.ProbeResult{
-		Vantage:         vantage,
 		ResolverSources: append([]string(nil), plan.ResolverSources...),
 		DialAddress:     plan.DialAddress,
 		ServerName:      plan.ServerName,
@@ -96,13 +70,14 @@ func ProbeOne(ctx context.Context, plan ProbePlan, opts Options) model.ProbeResu
 	var rawConn net.Conn
 	var err error
 	if opts.DialFunc != nil {
-		rawConn, err = opts.DialFunc(pctx, vantage, plan.DialAddress)
+		rawConn, err = opts.DialFunc(pctx, plan.DialAddress)
 	} else {
-		rawConn, err = dialWithVantage(pctx, vantage, plan.DialAddress, timeout)
+		dialer := &net.Dialer{Timeout: timeout}
+		rawConn, err = dialer.DialContext(pctx, "tcp", plan.DialAddress)
 	}
 	if err != nil {
 		res.LatencyMS = time.Since(start).Milliseconds()
-		res.Error = fmt.Sprintf("dial %s via %s: %v", plan.DialAddress, vantage, err)
+		res.Error = fmt.Sprintf("dial %s: %v", plan.DialAddress, err)
 		return res
 	}
 	defer rawConn.Close()
@@ -250,95 +225,18 @@ func ProbeOne(ctx context.Context, plan ProbePlan, opts Options) model.ProbeResu
 	return res
 }
 
-func dialWithVantage(ctx context.Context, vantage, targetAddr string, timeout time.Duration) (net.Conn, error) {
-	dialer := &net.Dialer{Timeout: timeout}
-	if vantage == "" || strings.EqualFold(vantage, "direct") {
-		return dialer.DialContext(ctx, "tcp", targetAddr)
-	}
-
-	u, err := url.Parse(vantage)
-	if err != nil {
-		return nil, fmt.Errorf("invalid vantage proxy URL %q: %w", vantage, err)
-	}
-	if u.Scheme != "http" && u.Scheme != "https" {
-		return nil, fmt.Errorf("unsupported vantage scheme %q (use direct, http://, or https:// CONNECT proxy)", u.Scheme)
-	}
-	proxyAddr := u.Host
-	if _, _, err := net.SplitHostPort(proxyAddr); err != nil {
-		if u.Scheme == "https" {
-			proxyAddr = net.JoinHostPort(proxyAddr, "443")
-		} else {
-			proxyAddr = net.JoinHostPort(proxyAddr, "8080")
-		}
-	}
-
-	conn, err := dialer.DialContext(ctx, "tcp", proxyAddr)
-	if err != nil {
-		return nil, fmt.Errorf("dial proxy %s: %w", proxyAddr, err)
-	}
-
-	if u.Scheme == "https" {
-		tconn := tls.Client(conn, &tls.Config{ServerName: u.Hostname(), MinVersion: tls.VersionTLS12})
-		if err := tconn.HandshakeContext(ctx); err != nil {
-			conn.Close()
-			return nil, fmt.Errorf("proxy TLS handshake: %w", err)
-		}
-		conn = tconn
-	}
-
-	if deadline, ok := ctx.Deadline(); ok {
-		_ = conn.SetDeadline(deadline)
-		defer func() { _ = conn.SetDeadline(time.Time{}) }()
-	}
-
-	req := &http.Request{
-		Method: http.MethodConnect,
-		URL:    &url.URL{Opaque: targetAddr},
-		Host:   targetAddr,
-		Header: make(http.Header),
-	}
-	if u.User != nil {
-		creds := base64.StdEncoding.EncodeToString([]byte(u.User.String()))
-		req.Header.Set("Proxy-Authorization", "Basic "+creds)
-	}
-	if err := req.Write(conn); err != nil {
-		conn.Close()
-		return nil, fmt.Errorf("write CONNECT request: %w", err)
-	}
-	br := bufio.NewReader(conn)
-	resp, err := http.ReadResponse(br, req)
-	if err != nil {
-		conn.Close()
-		return nil, fmt.Errorf("read CONNECT response: %w", err)
-	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		conn.Close()
-		return nil, fmt.Errorf("proxy CONNECT rejected: %s", resp.Status)
-	}
-	return conn, nil
-}
-
 // BuildPlansFromResolution selects up to maxIPs distinct IPs across resolvers (prioritizing
-// quorum/common IPs first, then remaining IPs so disagreements are also probed) for each vantage.
-func BuildPlansFromResolution(target model.Target, res *model.ResolveSummary, vantages []string, maxIPs int) []ProbePlan {
-	if len(vantages) == 0 {
-		vantages = []string{"direct"}
-	}
+// quorum/common IPs first, then remaining IPs so disagreements are also probed).
+func BuildPlansFromResolution(target model.Target, res *model.ResolveSummary, maxIPs int) []ProbePlan {
 	if maxIPs <= 0 {
-		maxIPs = 6
+		maxIPs = 4
 	}
 
 	if res == nil || len(res.DistinctIPs) == 0 {
-		var plans []ProbePlan
-		for _, v := range vantages {
-			plans = append(plans, ProbePlan{
-				Vantage:     v,
-				DialAddress: target.Address(),
-				ServerName:  target.Host,
-			})
-		}
-		return plans
+		return []ProbePlan{{
+			DialAddress: target.Address(),
+			ServerName:  target.Host,
+		}}
 	}
 
 	// Map IP -> sorted resolver names that returned it
@@ -398,18 +296,15 @@ func BuildPlansFromResolution(target model.Target, res *model.ResolveSummary, va
 		}
 	}
 
-	var plans []ProbePlan
-	for _, v := range vantages {
-		for _, ip := range selected {
-			sources := append([]string(nil), ipSources[ip]...)
-			sort.Strings(sources)
-			plans = append(plans, ProbePlan{
-				Vantage:         v,
-				DialAddress:     net.JoinHostPort(ip, target.Port),
-				ServerName:      target.Host,
-				ResolverSources: sources,
-			})
-		}
+	plans := make([]ProbePlan, 0, len(selected))
+	for _, ip := range selected {
+		sources := append([]string(nil), ipSources[ip]...)
+		sort.Strings(sources)
+		plans = append(plans, ProbePlan{
+			DialAddress:     net.JoinHostPort(ip, target.Port),
+			ServerName:      target.Host,
+			ResolverSources: sources,
+		})
 	}
 	return plans
 }

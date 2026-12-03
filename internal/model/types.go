@@ -88,6 +88,14 @@ func (t Target) Canonical() string {
 	return t.Host + ":" + t.Port
 }
 
+// Display returns host for the default HTTPS port 443, or host:port otherwise.
+func (t Target) Display() string {
+	if t.Port == "443" {
+		return t.Host
+	}
+	return t.Canonical()
+}
+
 // SCTInfo holds parsed RFC 6962 Signed Certificate Timestamp metadata.
 type SCTInfo struct {
 	Source    string    `json:"source"` // "x509-extension" or "tls-handshake"
@@ -143,9 +151,8 @@ type KeyExchangeInfo struct {
 	Detail     string   `json:"detail"`
 }
 
-// ProbeResult captures a single TLS connection inspection to a specific IP/vantage.
+// ProbeResult captures a single TLS connection inspection to a specific IP.
 type ProbeResult struct {
-	Vantage            string          `json:"vantage"`
 	ResolverSources    []string        `json:"resolver_sources,omitempty"`
 	DialAddress        string          `json:"dial_address"`
 	RemoteIP           string          `json:"remote_ip"`
@@ -211,31 +218,10 @@ type ResolveSummary struct {
 	Findings         []Finding        `json:"findings,omitempty"`
 }
 
-// PinEntry represents an out-of-band pinned fingerprint for a target.
-type PinEntry struct {
-	Target     string       `json:"target"`
-	CertSHA256 string       `json:"cert_sha256,omitempty"`
-	SPKISHA256 string       `json:"spki_sha256,omitempty"`
-	Source     string       `json:"source"`
-	Note       string       `json:"note,omitempty"`
-	CreatedAt  time.Time    `json:"created_at"`
-	UpdatedAt  time.Time    `json:"updated_at"`
-	Previous   []PinVersion `json:"previous,omitempty"`
-}
-
-// PinVersion records prior pin values when a pin is rotated.
-type PinVersion struct {
-	CertSHA256 string    `json:"cert_sha256,omitempty"`
-	SPKISHA256 string    `json:"spki_sha256,omitempty"`
-	Source     string    `json:"source"`
-	Note       string    `json:"note,omitempty"`
-	ReplacedAt time.Time `json:"replaced_at"`
-}
-
 // PinCheckStatus reports how observed certificates matched an expected pin.
 type PinCheckStatus struct {
-	Status             string `json:"status"` // "match", "mismatch", "unpinned"
-	PinOrigin          string `json:"pin_origin,omitempty"` // "flag", "store", "none"
+	Status             string `json:"status"`               // "match", "mismatch", "unpinned"
+	PinOrigin          string `json:"pin_origin,omitempty"` // "flag", "none"
 	ExpectedCertSHA256 string `json:"expected_cert_sha256,omitempty"`
 	ExpectedSPKISHA256 string `json:"expected_spki_sha256,omitempty"`
 	ObservedCertSHA256 string `json:"observed_cert_sha256,omitempty"`
@@ -255,7 +241,7 @@ type Observation struct {
 	LeafSPKISHA256s    []string            `json:"leaf_spki_sha256s,omitempty"`
 	ChainSHA256s       []string            `json:"chain_sha256s,omitempty"`
 	KeyExchanges       []string            `json:"key_exchanges,omitempty"`
-	PinStatus          string              `json:"pin_status"`
+	PinStatus          string              `json:"pin_status,omitempty"`
 	CertDisagreement   bool                `json:"cert_disagreement"`
 	IPDisagreement     bool                `json:"ip_disagreement"`
 	CriticalCount      int                 `json:"critical_count"`
@@ -271,19 +257,55 @@ type ObservationDiff struct {
 	Changes           []string  `json:"changes,omitempty"`
 }
 
-// InspectReport is the top-level structured output for inspect and verify.
+// InspectReport is the top-level structured output for inspect and survey target details.
 type InspectReport struct {
-	Timestamp        time.Time        `json:"timestamp"`
-	Mode             string           `json:"mode"` // "inspect" or "verify"
-	Target           Target           `json:"target"`
-	Resolution       *ResolveSummary  `json:"resolution,omitempty"`
-	Probes           []ProbeResult    `json:"probes"`
-	CertAgreement    bool             `json:"cert_agreement"`
-	CertQuorumMet    bool             `json:"cert_quorum_met"`
-	DistinctLeaves   []string         `json:"distinct_leaves,omitempty"`
-	PinCheck         PinCheckStatus   `json:"pin_check"`
-	HistoryDiff      *ObservationDiff `json:"history_diff,omitempty"`
-	Findings         []Finding        `json:"findings,omitempty"`
-	ExitCode         int              `json:"exit_code"`
-	Summary          string           `json:"summary"`
+	Timestamp      time.Time        `json:"timestamp"`
+	Mode           string           `json:"mode"` // "inspect" or "survey"
+	Target         Target           `json:"target"`
+	Resolution     *ResolveSummary  `json:"resolution,omitempty"`
+	Probes         []ProbeResult    `json:"probes"`
+	CertAgreement  bool             `json:"cert_agreement"`
+	CertQuorumMet  bool             `json:"cert_quorum_met"`
+	DistinctLeaves []string         `json:"distinct_leaves,omitempty"`
+	PinCheck       *PinCheckStatus  `json:"pin_check,omitempty"`
+	HistoryDiff    *ObservationDiff `json:"history_diff,omitempty"`
+	Findings       []Finding        `json:"findings,omitempty"`
+	ExitCode       int              `json:"exit_code"`
+	Summary        string           `json:"summary"`
+}
+
+// SurveyRow summarizes the audit result for one domain in a multi-domain survey.
+type SurveyRow struct {
+	Target        string        `json:"target"`
+	DisplayTarget string        `json:"display_target"`
+	Status        string        `json:"status"` // "OK", "FLAG", "TRUST", "ERR"
+	ExitCode      int           `json:"exit_code"`
+	KeyExchange   string        `json:"key_exchange"`
+	PostQuantum   bool          `json:"post_quantum"`
+	LeafKey       string        `json:"leaf_key"`
+	CriticalCount int           `json:"critical_count"`
+	WarnCount     int           `json:"warn_count"`
+	StopgapCount  int           `json:"stopgap_count"`
+	Error         string        `json:"error,omitempty"`
+	Summary       string        `json:"summary"`
+	Report        InspectReport `json:"report"`
+}
+
+// SurveyTotals aggregates outcome and finding counts across all surveyed domains.
+type SurveyTotals struct {
+	Total       int `json:"total"`
+	Passed      int `json:"passed"`
+	Flagged     int `json:"flagged"`
+	TrustFailed int `json:"trust_failed"`
+	Errors      int `json:"errors"`
+	Critical    int `json:"critical"`
+	Warnings    int `json:"warnings"`
+}
+
+// SurveyReport is the top-level structured output for the survey subcommand.
+type SurveyReport struct {
+	Timestamp time.Time    `json:"timestamp"`
+	Targets   []SurveyRow  `json:"targets"`
+	Totals    SurveyTotals `json:"totals"`
+	ExitCode  int          `json:"exit_code"`
 }

@@ -13,9 +13,15 @@ These commands audit the companies' listed domains, which may use different TLS 
 ### Technology & AI
 
 ```sh
-mainspring survey amazon.com anthropic.com apple.com chatgpt.com claude.ai \
-  google.com meta.com microsoft.com mistral.ai netflix.com nvidia.com \
-  openai.com perplexity.ai tesla.com x.ai
+mainspring survey 1password.com adobe.com amazon.com amd.com anthropic.com \
+  apple.com atlassian.com chatgpt.com claude.ai discord.com docker.com \
+  dropbox.com facebook.com github.com gitlab.com google.com ibm.com \
+  icloud.com instagram.com intel.com linkedin.com meta.com microsoft.com \
+  mistral.ai mozilla.org netflix.com npmjs.com nvidia.com office.com okta.com \
+  openai.com oracle.com outlook.com perplexity.ai proton.me pypi.org \
+  reddit.com salesforce.com samsung.com shopify.com signal.org slack.com \
+  spotify.com tesla.com tiktok.com whatsapp.com wikipedia.org x.ai x.com \
+  youtube.com zoom.us
 ```
 
 ### Hosting & CDNs
@@ -40,8 +46,12 @@ mainspring survey adyen.com americanexpress.com bankofamerica.com \
 ### News & Media
 
 ```sh
-mainspring survey apnews.com bbc.com cnn.com economist.com ft.com \
-  nytimes.com reuters.com theguardian.com washingtonpost.com wsj.com
+mainspring survey abc.net.au aljazeera.com apnews.com axios.com bbc.com \
+  cbc.ca cbsnews.com cnn.com dw.com economist.com elpais.com euronews.com \
+  france24.com ft.com latimes.com lemonde.fr nbcnews.com news.sky.com \
+  nikkei.com npr.org nytimes.com pbs.org politico.com propublica.org \
+  reuters.com scmp.com smh.com.au spiegel.de telegraph.co.uk theatlantic.com \
+  theguardian.com thetimes.com time.com usatoday.com washingtonpost.com wsj.com
 ```
 
 ### Government & Public Services

@@ -59,12 +59,23 @@ mainspring survey acme-v02.api.letsencrypt.org api.anthropic.com \
 ### Finance & Payments
 
 ```sh
-mainspring survey adyen.com americanexpress.com bankofamerica.com \
-  barclays.co.uk blackrock.com bloomberg.com chase.com citi.com coinbase.com \
-  commbank.com.au fidelity.com goldmansachs.com hsbc.com jpmorgan.com \
-  mastercard.com morganstanley.com nab.com.au nasdaq.com nyse.com paypal.com \
-  professional.bloomberg.com revolut.com schwab.com stripe.com ubs.com \
-  vanguard.com visa.com wellsfargo.com wise.com
+mainspring survey abnamro.com adyen.com americanexpress.com anz.com.au \
+  asb.co.nz axisbank.com bankfab.com bankmandiri.co.id bankofamerica.com \
+  banorte.com barclays.co.uk bbva.com bca.co.id bdo.com.ph bendigobank.com.au \
+  blackrock.com bloomberg.com bni.co.id bnpparibas.com bpi.com.ph bri.co.id \
+  capitalone.com chase.com cimb.com.my citi.com coinbase.com commbank.com.au \
+  commerzbank.com credit-agricole.com danskebank.com db.com dbs.com dnb.no \
+  emiratesnbd.com fidelity.com fnb.co.za goldmansachs.com hangseng.com \
+  hdfcbank.com hsbc.com icicibank.com ing.com intesasanpaolo.com itau.com.br \
+  jpmorgan.com juliusbaer.com kbc.com kbstar.com kiwibank.co.nz lloydsbank.com \
+  macquarie.com mastercard.com maybank2u.com.my metrobank.com.ph monzo.com \
+  morganstanley.com nab.com.au nasdaq.com natwest.com nordea.com \
+  nubank.com.br nyse.com ocbc.com paypal.com professional.bloomberg.com \
+  rabobank.com rbc.com revolut.com santander.com sbi.co.in scb.co.th \
+  schwab.com shinhan.com societegenerale.com standardbank.co.za stripe.com \
+  td.com ubs.com unicredit.it unionbankph.com uob.com.sg up.com.au usbank.com \
+  vanguard.com visa.com wellsfargo.com westpac.com.au wise.com \
+  www.ctbcbank.com www.kasikornbank.com www.mufg.jp www.smbc.co.jp zkb.ch
 ```
 
 ### News & Media

@@ -36,7 +36,7 @@ Flags: `--json`, `--data-dir`, `--connect-ip`, `--strict-pqc`, `--pin`, `--spki`
 ```
 
 ### `survey <domain[:port]> [domain[:port]...]`
-Concurrently audits multiple domains (passed as arguments and/or piped via stdin) and outputs a concise, worst-first summary table showing status, negotiated key exchange, leaf public key, and critical and warning counts, followed by a one-line total. Exits with the worst exit code across all surveyed domains (`3 > 2 > 1 > 0`).
+Concurrently audits multiple domains (passed as arguments and/or piped via stdin) and outputs a concise, worst-first summary table showing negotiated key exchange, leaf public key, critical and warning counts, and the primary issue, followed by a one-line total. On a terminal, rows with critical findings are shown in red and rows with none in green; color is off when output is piped or `NO_COLOR` is set. Exits with the worst exit code across all surveyed domains (`3 > 2 > 1 > 0`).
 
 Flags: `--json`, `--data-dir`, `--strict-pqc`.
 
@@ -44,6 +44,22 @@ Flags: `--json`, `--data-dir`, `--strict-pqc`.
 ./mainspring survey vercel.com cloudflare.com render.com
 printf "vercel.com\ncloudflare.com\n" | ./mainspring survey
 ./mainspring survey vercel.com cloudflare.com --json
+```
+
+Survey common hosting platforms and CDNs:
+
+```sh
+./mainspring survey akamai.com aws.amazon.com cloudflare.com digitalocean.com \
+  fastly.com fly.io github.io google.com heroku.com hetzner.com netlify.com \
+  pages.dev railway.com render.com supabase.com vercel.com workers.dev
+```
+
+Survey big tech and AI companies:
+
+```sh
+./mainspring survey amazon.com anthropic.com apple.com chatgpt.com claude.ai \
+  google.com meta.com microsoft.com mistral.ai netflix.com nvidia.com \
+  openai.com perplexity.ai tesla.com x.ai
 ```
 
 ### `resolve <domain>`

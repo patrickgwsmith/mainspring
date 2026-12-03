@@ -57,7 +57,7 @@ func makeInMemoryTLSFixture(t *testing.T, curve elliptic.Curve, curves []tls.Cur
 		SerialNumber:          big.NewInt(100 + serial),
 		Subject:               pkix.Name{CommonName: fmt.Sprintf("Mainspring Test Root CA %d", serial)},
 		NotBefore:             now.Add(-time.Hour),
-		NotAfter:              now.Add(48 * time.Hour),
+		NotAfter:              now.Add(90 * 24 * time.Hour),
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
 		BasicConstraintsValid: true,
 		IsCA:                  true,
@@ -81,7 +81,7 @@ func makeInMemoryTLSFixture(t *testing.T, curve elliptic.Curve, curves []tls.Cur
 		DNSNames:     []string{host},
 		IPAddresses:  []net.IP{ip},
 		NotBefore:    now.Add(-time.Hour),
-		NotAfter:     now.Add(48 * time.Hour),
+		NotAfter:     now.Add(90 * 24 * time.Hour),
 		KeyUsage:     x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}
@@ -552,8 +552,8 @@ func TestSurveyMultiDomainWorstFirstTableAndJSON(t *testing.T) {
 	if len(lines) != 7 {
 		t.Fatalf("expected 7 lines in survey table, got %d:\n%s", len(lines), table)
 	}
-	if !strings.HasPrefix(lines[0], "DOMAIN") || strings.Contains(lines[0], "PIN") {
-		t.Fatalf("expected header line without PIN column, got %q", lines[0])
+	if !strings.HasPrefix(lines[0], "DOMAIN") || !strings.HasSuffix(lines[0], "ISSUE") || strings.Contains(lines[0], "STATUS") || strings.Contains(lines[0], "PIN") {
+		t.Fatalf("expected header line with rightmost ISSUE column and without STATUS/PIN, got %q", lines[0])
 	}
 	wantOrder := []string{"split.test.local", "weak.test.local", "down.test.local:8443", "good.test.local"}
 	for i, wantHost := range wantOrder {
@@ -608,16 +608,16 @@ func TestSurveyMultiDomainWorstFirstTableAndJSON(t *testing.T) {
 	if len(srep.Targets) != 4 {
 		t.Fatalf("expected 4 rows, got %d", len(srep.Targets))
 	}
-	if srep.Targets[0].DisplayTarget != "split.test.local" || srep.Targets[0].Status != "TRUST" || srep.Targets[0].Report.CertAgreement {
+	if srep.Targets[0].DisplayTarget != "split.test.local" || srep.Targets[0].Issue != "cert mismatch" || srep.Targets[0].Report.CertAgreement {
 		t.Errorf("unexpected row 0: %+v", srep.Targets[0])
 	}
-	if srep.Targets[1].DisplayTarget != "weak.test.local" || srep.Targets[1].Status != "FLAG" || srep.Targets[1].KeyExchange != "X25519" || srep.Targets[1].LeafKey != "ECDSA P-256" || srep.Targets[1].CriticalCount < 2 {
+	if srep.Targets[1].DisplayTarget != "weak.test.local" || srep.Targets[1].Issue != "no PQ kex, P-256 leaf" || srep.Targets[1].KeyExchange != "X25519" || srep.Targets[1].LeafKey != "ECDSA P-256" || srep.Targets[1].CriticalCount < 2 {
 		t.Errorf("unexpected row 1: %+v", srep.Targets[1])
 	}
-	if srep.Targets[2].DisplayTarget != "down.test.local:8443" || srep.Targets[2].Status != "ERR" || srep.Targets[2].KeyExchange != "-" || srep.Targets[2].LeafKey != "-" || srep.Targets[2].Error == "" {
+	if srep.Targets[2].DisplayTarget != "down.test.local:8443" || srep.Targets[2].Issue != "unreachable" || srep.Targets[2].KeyExchange != "-" || srep.Targets[2].LeafKey != "-" || srep.Targets[2].Error == "" {
 		t.Errorf("unexpected row 2: %+v", srep.Targets[2])
 	}
-	if srep.Targets[3].DisplayTarget != "good.test.local" || srep.Targets[3].Status != "OK" || srep.Targets[3].KeyExchange != "X25519MLKEM768" || srep.Targets[3].LeafKey != "ECDSA P-384" || !srep.Targets[3].PostQuantum {
+	if srep.Targets[3].DisplayTarget != "good.test.local" || srep.Targets[3].Issue != "ok" || srep.Targets[3].KeyExchange != "X25519MLKEM768" || srep.Targets[3].LeafKey != "ECDSA P-384" || !srep.Targets[3].PostQuantum {
 		t.Errorf("unexpected row 3: %+v", srep.Targets[3])
 	}
 }
@@ -742,5 +742,122 @@ func TestHistoryDisabledWithoutDataDirAndIgnoresEnv(t *testing.T) {
 	}
 	if !strings.Contains(errBuf.String(), "--data-dir") {
 		t.Errorf("expected stderr to mention --data-dir, got %q", errBuf.String())
+	}
+}
+
+func TestSurveyIssueSummary(t *testing.T) {
+	tests := []struct {
+		name         string
+		rep          model.InspectReport
+		successCount int
+		want         string
+	}{
+		{
+			name:         "clean ok",
+			rep:          model.InspectReport{ExitCode: ExitOK, CertAgreement: true},
+			successCount: 1,
+			want:         "ok",
+		},
+		{
+			name: "ok with warning",
+			rep: model.InspectReport{
+				ExitCode:      ExitOK,
+				CertAgreement: true,
+				Findings: []model.Finding{
+					{Code: "CERT_PUBKEY_RSA_2048", Severity: model.SeverityWarn, Scope: "chain[0:leaf]"},
+				},
+			},
+			successCount: 1,
+			want:         "ok (RSA-2048 leaf)",
+		},
+		{
+			name: "ok with multiple warnings",
+			rep: model.InspectReport{
+				ExitCode:      ExitOK,
+				CertAgreement: true,
+				Findings: []model.Finding{
+					{Code: "DNSSEC_256BIT_ECC", Severity: model.SeverityWarn, Scope: "dns.cloudflare", Message: "ECDSAP256SHA256"},
+					{Code: "CERT_EXPIRING_SOON", Severity: model.SeverityWarn, Scope: "chain[0:leaf]"},
+				},
+			},
+			successCount: 1,
+			want:         "ok (expiring soon, +1)",
+		},
+		{
+			name: "intermediate P-256 only",
+			rep: model.InspectReport{
+				ExitCode:      ExitPolicyFlag,
+				CertAgreement: true,
+				Findings: []model.Finding{
+					{Code: "CERT_PUBKEY_P256", Severity: model.SeverityCritical, Scope: "chain[1:intermediate]"},
+				},
+			},
+			successCount: 1,
+			want:         "P-256 intermediate",
+		},
+		{
+			name: "expired leaf suppresses duplicate expiry chain error",
+			rep: model.InspectReport{
+				ExitCode:      ExitPolicyFlag,
+				CertAgreement: true,
+				Findings: []model.Finding{
+					{Code: "CERT_EXPIRED", Severity: model.SeverityCritical, Scope: "chain[0:leaf]"},
+					{Code: "CHAIN_VERIFY_FAILED", Severity: model.SeverityCritical, Scope: "chain", Message: "x509: certificate has expired or is not yet valid"},
+					{Code: "KEX_256BIT_ECC", Severity: model.SeverityCritical, Scope: "tls.key_exchange"},
+				},
+			},
+			successCount: 1,
+			want:         "expired leaf, no PQ kex",
+		},
+		{
+			name: "three critical findings summarize overflow",
+			rep: model.InspectReport{
+				ExitCode:      ExitPolicyFlag,
+				CertAgreement: true,
+				Findings: []model.Finding{
+					{Code: "CERT_PUBKEY_P256", Severity: model.SeverityCritical, Scope: "chain[1:intermediate]"},
+					{Code: "CERT_PUBKEY_P256", Severity: model.SeverityCritical, Scope: "chain[0:leaf]"},
+					{Code: "KEX_256BIT_ECC", Severity: model.SeverityCritical, Scope: "tls.key_exchange"},
+				},
+			},
+			successCount: 1,
+			want:         "no PQ kex, P-256 leaf (+1)",
+		},
+		{
+			name: "DNS quorum unmet",
+			rep: model.InspectReport{
+				ExitCode:      ExitTrustFailure,
+				CertAgreement: true,
+				Resolution:    &model.ResolveSummary{QuorumMet: false},
+			},
+			successCount: 1,
+			want:         "DNS quorum unmet",
+		},
+		{
+			name: "DNS failed when unreachable",
+			rep: model.InspectReport{
+				ExitCode:   ExitRuntimeError,
+				Resolution: &model.ResolveSummary{HealthyCount: 0},
+			},
+			successCount: 0,
+			want:         "DNS failed",
+		},
+		{
+			name: "TLS handshake failed",
+			rep: model.InspectReport{
+				ExitCode: ExitRuntimeError,
+				Probes:   []model.ProbeResult{{Error: "tls handshake: remote error: tls: handshake failure"}},
+			},
+			successCount: 0,
+			want:         "TLS handshake failed",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := surveyIssueSummary(tc.rep, tc.successCount); got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

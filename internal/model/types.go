@@ -278,7 +278,6 @@ type InspectReport struct {
 type SurveyRow struct {
 	Target        string        `json:"target"`
 	DisplayTarget string        `json:"display_target"`
-	Status        string        `json:"status"` // "OK", "FLAG", "TRUST", "ERR"
 	ExitCode      int           `json:"exit_code"`
 	KeyExchange   string        `json:"key_exchange"`
 	PostQuantum   bool          `json:"post_quantum"`
@@ -286,6 +285,7 @@ type SurveyRow struct {
 	CriticalCount int           `json:"critical_count"`
 	WarnCount     int           `json:"warn_count"`
 	StopgapCount  int           `json:"stopgap_count"`
+	Issue         string        `json:"issue"`
 	Error         string        `json:"error,omitempty"`
 	Summary       string        `json:"summary"`
 	Report        InspectReport `json:"report"`

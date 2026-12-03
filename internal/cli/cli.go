@@ -553,10 +553,10 @@ func buildSurveyRow(rep model.InspectReport, successCount int) model.SurveyRow {
 	row := model.SurveyRow{
 		Target:        rep.Target.Canonical(),
 		DisplayTarget: rep.Target.Display(),
-		Status:        surveyStatusLabel(rep.ExitCode),
 		ExitCode:      rep.ExitCode,
 		KeyExchange:   "-",
 		LeafKey:       "-",
+		Issue:         surveyIssueSummary(rep, successCount),
 		Summary:       rep.Summary,
 		Report:        rep,
 	}
@@ -637,17 +637,238 @@ func conciseLeafKey(c model.CertInfo) string {
 	return "-"
 }
 
-func surveyStatusLabel(code int) string {
-	switch code {
-	case ExitOK:
-		return "OK"
-	case ExitPolicyFlag:
-		return "FLAG"
-	case ExitTrustFailure:
-		return "TRUST"
-	default:
-		return "ERR"
+type prioritizedIssue struct {
+	priority int
+	label    string
+}
+
+func surveyIssueSummary(rep model.InspectReport, successCount int) string {
+	if successCount == 0 {
+		if rep.Resolution != nil && rep.Resolution.HealthyCount == 0 {
+			return "DNS failed"
+		}
+		for _, p := range rep.Probes {
+			if p.Error == "" {
+				continue
+			}
+			lower := strings.ToLower(p.Error)
+			switch {
+			case strings.Contains(lower, "tls handshake"):
+				return "TLS handshake failed"
+			case strings.Contains(lower, "timeout") || strings.Contains(lower, "deadline exceeded"):
+				return "timeout"
+			case strings.Contains(lower, "connection refused"):
+				return "connection refused"
+			case strings.Contains(lower, "no such host"):
+				return "DNS failed"
+			}
+		}
+		return "unreachable"
 	}
+
+	if rep.ExitCode == ExitTrustFailure {
+		var parts []string
+		if rep.PinCheck != nil && rep.PinCheck.Status == "mismatch" {
+			parts = append(parts, "pin mismatch")
+		}
+		if !rep.CertAgreement {
+			parts = append(parts, "cert mismatch")
+		}
+		if rep.Resolution != nil && !rep.Resolution.QuorumMet {
+			parts = append(parts, "DNS quorum unmet")
+		}
+		if len(parts) > 0 {
+			return strings.Join(parts, ", ")
+		}
+		return "trust failure"
+	}
+
+	if rep.ExitCode == ExitPolicyFlag {
+		hasExpiryIssue := false
+		for _, f := range rep.Findings {
+			if f.Severity == model.SeverityCritical && (f.Code == "CERT_EXPIRED" || f.Code == "CERT_NOT_YET_VALID") {
+				hasExpiryIssue = true
+				break
+			}
+		}
+
+		var items []prioritizedIssue
+		for _, f := range rep.Findings {
+			if f.Severity != model.SeverityCritical {
+				continue
+			}
+			prio, label, ok := criticalFindingLabel(f, hasExpiryIssue)
+			if !ok {
+				continue
+			}
+			items = append(items, prioritizedIssue{priority: prio, label: label})
+		}
+		labels := uniqueOrderedLabels(items)
+		switch len(labels) {
+		case 0:
+			return "policy finding"
+		case 1:
+			return labels[0]
+		case 2:
+			return labels[0] + ", " + labels[1]
+		default:
+			return fmt.Sprintf("%s, %s (+%d)", labels[0], labels[1], len(labels)-2)
+		}
+	}
+
+	var warnItems []prioritizedIssue
+	for _, f := range rep.Findings {
+		if f.Severity != model.SeverityWarn {
+			continue
+		}
+		prio, label := warnFindingLabel(f)
+		warnItems = append(warnItems, prioritizedIssue{priority: prio, label: label})
+	}
+	warnLabels := uniqueOrderedLabels(warnItems)
+	switch len(warnLabels) {
+	case 0:
+		return "ok"
+	case 1:
+		return "ok (" + warnLabels[0] + ")"
+	default:
+		return fmt.Sprintf("ok (%s, +%d)", warnLabels[0], len(warnLabels)-1)
+	}
+}
+
+func criticalFindingLabel(f model.Finding, hasExpiryIssue bool) (int, string, bool) {
+	role, roleRank := scopeRoleAndRank(f.Scope)
+	roleTier := roleRank * 100
+	msgLower := strings.ToLower(f.Message)
+
+	switch f.Code {
+	case "CERT_EXPIRED":
+		return 100 + roleRank, "expired " + role, true
+	case "CERT_NOT_YET_VALID":
+		return 110 + roleRank, "not yet valid " + role, true
+	case "CHAIN_VERIFY_FAILED":
+		if strings.Contains(msgLower, "not valid for") || strings.Contains(msgLower, "doesn't match") {
+			return 120, "hostname mismatch", true
+		}
+		if hasExpiryIssue && (strings.Contains(msgLower, "expired") || strings.Contains(msgLower, "not yet valid")) {
+			return 0, "", false
+		}
+		return 120, "untrusted chain", true
+	case "KEX_256BIT_ECC", "KEX_NON_PQ", "KEX_LEGACY_NONE":
+		return 200, "no PQ kex", true
+	case "KEX_UNKNOWN":
+		return 210, "unknown kex", true
+	case "TLS_VERSION_LEGACY":
+		switch {
+		case strings.Contains(f.Message, "TLS 1.2"):
+			return 250, "TLS 1.2", true
+		case strings.Contains(f.Message, "TLS 1.1"):
+			return 250, "TLS 1.1", true
+		case strings.Contains(f.Message, "TLS 1.0"):
+			return 250, "TLS 1.0", true
+		default:
+			return 250, "TLS < 1.3", true
+		}
+	case "CERT_PUBKEY_P256":
+		return 300 + roleTier, "P-256 " + role, true
+	case "CERT_PUBKEY_ED25519":
+		return 301 + roleTier, "Ed25519 " + role, true
+	case "CERT_PUBKEY_256BIT_ECC":
+		return 302 + roleTier, "256-bit ECC " + role, true
+	case "CERT_PUBKEY_WEAK_ECC":
+		return 303 + roleTier, "weak ECC " + role, true
+	case "CERT_PUBKEY_RSA_WEAK":
+		return 304 + roleTier, "weak RSA " + role, true
+	case "CERT_PUBKEY_DSA":
+		return 305 + roleTier, "DSA " + role, true
+	case "CERT_SIG_ED25519":
+		return 306 + roleTier, "Ed25519 sig (" + role + ")", true
+	case "CERT_SIG_DEPRECATED":
+		return 307 + roleTier, "deprecated sig (" + role + ")", true
+	case "CERT_PUBKEY_RSA_2048":
+		return 308 + roleTier, "RSA-2048 " + role, true
+	case "CERT_SIG_ECDSA_SHA256":
+		return 309 + roleTier, "ECDSA-SHA256 sig (" + role + ")", true
+	case "CERT_PUBKEY_STOPGAP_P384":
+		return 310 + roleTier, "non-PQ P-384 " + role, true
+	case "CERT_PUBKEY_STOPGAP_P521":
+		return 311 + roleTier, "non-PQ P-521 " + role, true
+	case "CERT_PUBKEY_STOPGAP_RSA":
+		return 312 + roleTier, "non-PQ RSA " + role, true
+	case "CERT_PUBKEY_STOPGAP_ECC":
+		return 313 + roleTier, "non-PQ Ed448 " + role, true
+	case "CERT_SIG_STOPGAP":
+		return 314 + roleTier, "non-PQ sig (" + role + ")", true
+	default:
+		return 900, strings.ToLower(strings.ReplaceAll(f.Code, "_", " ")), true
+	}
+}
+
+func warnFindingLabel(f model.Finding) (int, string) {
+	role, roleRank := scopeRoleAndRank(f.Scope)
+	roleTier := roleRank * 10
+	switch f.Code {
+	case "CERT_EXPIRING_SOON":
+		return 100 + roleRank, "expiring soon"
+	case "CERT_PUBKEY_RSA_2048":
+		return 200 + roleTier, "RSA-2048 " + role
+	case "CERT_SIG_ECDSA_SHA256":
+		return 250 + roleTier, "ECDSA-SHA256 sig (" + role + ")"
+	case "DNSSEC_256BIT_ECC":
+		if strings.Contains(f.Message, "ED25519") {
+			return 300, "DNSSEC Ed25519"
+		}
+		return 300, "DNSSEC P-256"
+	case "DNS_IP_DISJOINT":
+		return 400, "disjoint DNS IPs"
+	case "PROBE_FAILED":
+		return 500, "partial probe failure"
+	case "CERT_PUBKEY_UNKNOWN":
+		return 600 + roleTier, "unknown key (" + role + ")"
+	case "CERT_SIG_UNKNOWN":
+		return 610 + roleTier, "unknown sig (" + role + ")"
+	default:
+		return 900, strings.ToLower(strings.ReplaceAll(f.Code, "_", " "))
+	}
+}
+
+func scopeRoleAndRank(scope string) (string, int) {
+	if strings.HasPrefix(scope, "chain[") && strings.HasSuffix(scope, "]") {
+		inner := scope[len("chain[") : len(scope)-1]
+		if idx := strings.IndexByte(inner, ':'); idx >= 0 {
+			role := inner[idx+1:]
+			switch role {
+			case "leaf":
+				return "leaf", 0
+			case "intermediate":
+				return "intermediate", 1
+			case "root":
+				return "root", 2
+			default:
+				if role != "" {
+					return role, 3
+				}
+			}
+		}
+	}
+	return "cert", 3
+}
+
+func uniqueOrderedLabels(items []prioritizedIssue) []string {
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].priority != items[j].priority {
+			return items[i].priority < items[j].priority
+		}
+		return items[i].label < items[j].label
+	})
+	seen := map[string]bool{}
+	var out []string
+	for _, it := range items {
+		if !seen[it.label] {
+			seen[it.label] = true
+			out = append(out, it.label)
+		}
+	}
+	return out
 }
 
 func exitSeverityRank(code int) int {

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -221,15 +222,55 @@ func WriteHistory(w io.Writer, entries []model.Observation, diffs []model.Observ
 	}
 }
 
+const (
+	ansiReset = "\x1b[0m"
+	ansiBold  = "\x1b[1m"
+	ansiRed   = "\x1b[31m"
+	ansiGreen = "\x1b[32m"
+)
+
+// colorEnabled reports whether w is an interactive terminal that should get ANSI colors.
+// Colors are disabled for non-terminals (pipes, files, buffers), when NO_COLOR is set,
+// or when TERM is "dumb".
+func colorEnabled(w io.Writer) bool {
+	if _, ok := os.LookupEnv("NO_COLOR"); ok {
+		return false
+	}
+	if os.Getenv("TERM") == "dumb" {
+		return false
+	}
+	f, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	return fi.Mode()&os.ModeCharDevice != 0
+}
+
+func paint(s, code string, color bool) string {
+	if !color {
+		return s
+	}
+	return code + s + ansiReset
+}
+
 // WriteSurvey writes a concise, worst-first multi-domain summary table and a one-line total.
+// When w is a terminal, rows with critical findings are red and rows with none are green.
 func WriteSurvey(w io.Writer, rep model.SurveyReport) {
+	writeSurvey(w, rep, colorEnabled(w))
+}
+
+func writeSurvey(w io.Writer, rep model.SurveyReport, color bool) {
 	if len(rep.Targets) == 0 {
 		fmt.Fprintln(w, "No targets surveyed.")
 		return
 	}
 
-	headers := []string{"DOMAIN", "STATUS", "KEY EXCHANGE", "LEAF KEY", "CRIT", "WARN"}
-	rightAlign := []bool{false, false, false, false, true, true}
+	headers := []string{"DOMAIN", "KEY EXCHANGE", "LEAF KEY", "CRIT", "WARN", "ISSUE"}
+	rightAlign := []bool{false, false, false, true, true, false}
 	widths := make([]int, len(headers))
 	for i, h := range headers {
 		widths[i] = len(h)
@@ -249,13 +290,17 @@ func WriteSurvey(w io.Writer, rep model.SurveyReport) {
 		if leafKey == "" {
 			leafKey = "-"
 		}
+		issue := r.Issue
+		if issue == "" {
+			issue = "-"
+		}
 		row := []string{
 			domain,
-			r.Status,
 			kex,
 			leafKey,
 			strconv.Itoa(r.CriticalCount),
 			strconv.Itoa(r.WarnCount),
+			issue,
 		}
 		rows[i] = row
 		for j, cell := range row {
@@ -265,16 +310,24 @@ func WriteSurvey(w io.Writer, rep model.SurveyReport) {
 		}
 	}
 
-	writeTableRow(w, headers, widths, rightAlign)
-	for _, row := range rows {
-		writeTableRow(w, row, widths, rightAlign)
+	fmt.Fprintln(w, paint(formatTableRow(headers, widths, rightAlign), ansiBold, color))
+	for i, row := range rows {
+		rowColor := ansiGreen
+		if rep.Targets[i].CriticalCount > 0 {
+			rowColor = ansiRed
+		}
+		fmt.Fprintln(w, paint(formatTableRow(row, widths, rightAlign), rowColor, color))
 	}
 
+	totalColor := ansiGreen
+	if rep.Totals.Critical > 0 {
+		totalColor = ansiRed
+	}
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, formatSurveyTotal(rep.Totals, rep.ExitCode))
+	fmt.Fprintln(w, paint(formatSurveyTotal(rep.Totals, rep.ExitCode), totalColor, color))
 }
 
-func writeTableRow(w io.Writer, cols []string, widths []int, rightAlign []bool) {
+func formatTableRow(cols []string, widths []int, rightAlign []bool) string {
 	var b strings.Builder
 	for i, cell := range cols {
 		if i > 0 {
@@ -294,7 +347,7 @@ func writeTableRow(w io.Writer, cols []string, widths []int, rightAlign []bool) 
 			}
 		}
 	}
-	fmt.Fprintln(w, b.String())
+	return b.String()
 }
 
 func formatSurveyTotal(t model.SurveyTotals, exitCode int) string {

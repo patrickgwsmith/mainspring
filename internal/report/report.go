@@ -167,7 +167,18 @@ func writeInspect(w io.Writer, rep model.InspectReport, color bool) {
 	}
 	agreeText := paint("cert agreement", ansiGreen, color)
 	if !rep.CertAgreement {
-		agreeText = paint("cert mismatch", ansiRed, color)
+		allVerified := true
+		for _, p := range rep.Probes {
+			if p.Error == "" && !p.SystemChainVerified {
+				allVerified = false
+				break
+			}
+		}
+		if allVerified {
+			agreeText = paint("multiple valid certs", ansiDim, color)
+		} else {
+			agreeText = paint("cert mismatch", ansiRed, color)
+		}
 	}
 	fmt.Fprintf(w, "%s  %s%s%s%s%s\n",
 		paint("TLS Probes", ansiBold, color),

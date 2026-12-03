@@ -470,7 +470,7 @@ func TestMultiResolverCertDisagreementAndResolve(t *testing.T) {
 		t.Fatalf("expected ExitOK(0) when majority quorum met on resolve, got %d stdout=%s", code, out.String())
 	}
 
-	// 3. inspect across default resolvers probes BOTH IPs and detects CERT_DISAGREEMENT -> ExitTrustFailure (3)
+	// 3. inspect across default resolvers probes BOTH IPs: both certs verify -> ExitOK (0) with info CERT_DISAGREEMENT
 	out.Reset()
 	errBuf.Reset()
 	code = RunWithHooks(context.Background(), []string{
@@ -478,8 +478,8 @@ func TestMultiResolverCertDisagreementAndResolve(t *testing.T) {
 		"--data-dir", t.TempDir(),
 		"--json",
 	}, &out, &errBuf, hooks)
-	if code != ExitTrustFailure {
-		t.Fatalf("expected ExitTrustFailure(3) for cert disagreement across resolvers, got %d stdout=%s", code, out.String())
+	if code != ExitOK {
+		t.Fatalf("expected ExitOK(0) when distinct leaf certs all verify, got %d stdout=%s", code, out.String())
 	}
 	var rep model.InspectReport
 	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
@@ -487,6 +487,42 @@ func TestMultiResolverCertDisagreementAndResolve(t *testing.T) {
 	}
 	if rep.CertAgreement || len(rep.DistinctLeaves) != 2 {
 		t.Fatalf("expected 2 distinct leaves and CertAgreement=false, got agree=%v leaves=%v", rep.CertAgreement, rep.DistinctLeaves)
+	}
+	foundInfoDisagreement := false
+	for _, f := range rep.Findings {
+		if f.Code == "CERT_DISAGREEMENT" && f.Severity == model.SeverityInfo {
+			foundInfoDisagreement = true
+		}
+	}
+	if !foundInfoDisagreement {
+		t.Fatalf("expected CERT_DISAGREEMENT with severity info, got findings=%+v", rep.Findings)
+	}
+
+	// 4. inspect when one endpoint serves an untrusted cert -> ExitTrustFailure (3) with critical CERT_DISAGREEMENT
+	untrustedHooks := hooks
+	untrustedHooks.RootCAs = makeRootPool(fx1) // fx2 is untrusted
+	out.Reset()
+	errBuf.Reset()
+	code = RunWithHooks(context.Background(), []string{
+		"inspect", host,
+		"--data-dir", t.TempDir(),
+		"--json",
+	}, &out, &errBuf, untrustedHooks)
+	if code != ExitTrustFailure {
+		t.Fatalf("expected ExitTrustFailure(3) when an endpoint fails chain verification, got %d stdout=%s", code, out.String())
+	}
+	var untrustedRep model.InspectReport
+	if err := json.Unmarshal(out.Bytes(), &untrustedRep); err != nil {
+		t.Fatal(err)
+	}
+	foundCritDisagreement := false
+	for _, f := range untrustedRep.Findings {
+		if f.Code == "CERT_DISAGREEMENT" && f.Severity == model.SeverityCritical {
+			foundCritDisagreement = true
+		}
+	}
+	if !foundCritDisagreement {
+		t.Fatalf("expected CERT_DISAGREEMENT with severity critical when unverified, got findings=%+v", untrustedRep.Findings)
 	}
 }
 
@@ -532,7 +568,7 @@ func TestSurveyMultiDomainWorstFirstTableAndJSON(t *testing.T) {
 
 	hooks := Hooks{
 		DoHClient: dohClient,
-		RootCAs:   makeRootPool(goodFx, weakFx, splitFx1, splitFx2),
+		RootCAs:   makeRootPool(goodFx, weakFx, splitFx1), // splitFx2 intentionally untrusted -> ExitTrustFailure
 		DialFunc: dialPipeTLS(map[string]*tls.Config{
 			"203.0.113.11:443": goodFx.tlsCfg,
 			"203.0.113.12:443": weakFx.tlsCfg,
@@ -626,7 +662,7 @@ func TestSurveyMultiDomainWorstFirstTableAndJSON(t *testing.T) {
 	if len(srep.Targets) != 4 {
 		t.Fatalf("expected 4 rows, got %d", len(srep.Targets))
 	}
-	if srep.Targets[0].DisplayTarget != "split.test.local" || srep.Targets[0].Issue != "cert mismatch" || srep.Targets[0].Report.CertAgreement {
+	if srep.Targets[0].DisplayTarget != "split.test.local" || srep.Targets[0].Issue != "untrusted chain, cert mismatch" || srep.Targets[0].Report.CertAgreement {
 		t.Errorf("unexpected row 0: %+v", srep.Targets[0])
 	}
 	if srep.Targets[1].DisplayTarget != "weak.test.local" || srep.Targets[1].Issue != "no PQ kex, P-256 leaf" || srep.Targets[1].KeyExchange != "X25519" || srep.Targets[1].LeafKey != "ECDSA P-256" || srep.Targets[1].CriticalCount < 2 {

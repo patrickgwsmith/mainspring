@@ -258,6 +258,7 @@ func executeInspect(ctx context.Context, cfg inspectConfig, target model.Target,
 	chainSet := map[string]struct{}{}
 	kexSet := map[string]struct{}{}
 	successCount := 0
+	allChainsVerified := true
 
 	for _, p := range rep.Probes {
 		if p.Error != "" {
@@ -270,6 +271,9 @@ func executeInspect(ctx context.Context, cfg inspectConfig, target model.Target,
 			continue
 		}
 		successCount++
+		if !p.SystemChainVerified {
+			allChainsVerified = false
+		}
 		leafCounts[p.LeafSHA256]++
 		spkiSet[p.LeafSPKISHA256] = struct{}{}
 		kexSet[p.KeyExchange.Name] = struct{}{}
@@ -300,12 +304,21 @@ func executeInspect(ctx context.Context, cfg inspectConfig, target model.Target,
 		rep.CertAgreement = len(rep.DistinctLeaves) == 1
 		rep.CertQuorumMet = rep.CertAgreement && (rep.Resolution == nil || rep.Resolution.QuorumMet)
 		if !rep.CertAgreement {
-			rep.Findings = append(rep.Findings, model.Finding{
-				Code:     "CERT_DISAGREEMENT",
-				Severity: model.SeverityCritical,
-				Scope:    "quorum",
-				Message:  fmt.Sprintf("Probed endpoints presented %d different leaf certificates across resolvers: %v", len(rep.DistinctLeaves), rep.DistinctLeaves),
-			})
+			if allChainsVerified {
+				rep.Findings = append(rep.Findings, model.Finding{
+					Code:     "CERT_DISAGREEMENT",
+					Severity: model.SeverityInfo,
+					Scope:    "quorum",
+					Message:  fmt.Sprintf("Probed endpoints presented %d different valid leaf certificates across IPs (common with multi-CDN, CA rotation, or per-LB certs): %v", len(rep.DistinctLeaves), rep.DistinctLeaves),
+				})
+			} else {
+				rep.Findings = append(rep.Findings, model.Finding{
+					Code:     "CERT_DISAGREEMENT",
+					Severity: model.SeverityCritical,
+					Scope:    "quorum",
+					Message:  fmt.Sprintf("Probed endpoints presented %d different leaf certificates across resolvers and at least one failed chain verification: %v", len(rep.DistinctLeaves), rep.DistinctLeaves),
+				})
+			}
 		}
 	}
 
@@ -692,8 +705,11 @@ func surveyIssueSummary(rep model.InspectReport, successCount int) string {
 		if rep.PinCheck != nil && rep.PinCheck.Status == "mismatch" {
 			parts = append(parts, "pin mismatch")
 		}
-		if !rep.CertAgreement {
-			parts = append(parts, "cert mismatch")
+		if hasChainVerifyFailure(rep) {
+			parts = append(parts, chainVerifyFailureLabel(rep))
+			if !rep.CertAgreement {
+				parts = append(parts, "cert mismatch")
+			}
 		}
 		if rep.Resolution != nil && !rep.Resolution.QuorumMet {
 			parts = append(parts, "DNS quorum unmet")
@@ -1025,6 +1041,38 @@ func buildObservation(mode string, target model.Target, rep model.InspectReport,
 	return obs
 }
 
+func hasChainVerifyFailure(rep model.InspectReport) bool {
+	for _, p := range rep.Probes {
+		if p.Error == "" && !p.SystemChainVerified {
+			return true
+		}
+	}
+	for _, f := range rep.Findings {
+		if f.Code == "CHAIN_VERIFY_FAILED" {
+			return true
+		}
+	}
+	return false
+}
+
+func chainVerifyFailureLabel(rep model.InspectReport) string {
+	for _, f := range rep.Findings {
+		if f.Code != "CHAIN_VERIFY_FAILED" {
+			continue
+		}
+		msgLower := strings.ToLower(f.Message)
+		switch {
+		case strings.Contains(msgLower, "not valid for") || strings.Contains(msgLower, "doesn't match"):
+			return "hostname mismatch"
+		case strings.Contains(msgLower, "expired"):
+			return "expired cert"
+		case strings.Contains(msgLower, "not yet valid"):
+			return "not yet valid"
+		}
+	}
+	return "untrusted chain"
+}
+
 func computeOutcome(mode string, rep model.InspectReport, successCount int) (int, string) {
 	if successCount == 0 {
 		return ExitRuntimeError, "all TLS probes failed"
@@ -1034,8 +1082,8 @@ func computeOutcome(mode string, rep model.InspectReport, successCount int) (int
 	if rep.PinCheck != nil && rep.PinCheck.Status == "mismatch" {
 		return ExitTrustFailure, "FAIL: out-of-band pin mismatch"
 	}
-	if !rep.CertAgreement {
-		return ExitTrustFailure, "FAIL: probed endpoints disagree on leaf certificate"
+	if hasChainVerifyFailure(rep) {
+		return ExitTrustFailure, "FAIL: TLS certificate chain verification failed"
 	}
 	if rep.Resolution != nil && !rep.Resolution.QuorumMet {
 		return ExitTrustFailure, "FAIL: DNS resolver quorum not met"

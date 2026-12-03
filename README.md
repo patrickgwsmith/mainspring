@@ -181,4 +181,4 @@ mainspring history --data-dir ./data --changes-only --limit 50 --json
 | `0` | All checks passed |
 | `1` | Usage or runtime/network error |
 | `2` | Cryptographic or policy finding (non-PQ key exchange, P-256/Ed25519 in chain, invalid/expired cert) |
-| `3` | Trust violation (pin mismatch, cert disagreement across resolvers, or DNS resolver quorum failure) |
+| `3` | Trust violation (pin mismatch, TLS chain verification failure, or DNS resolver quorum failure) |

@@ -6,21 +6,6 @@ A self-contained, zero-dependency Go CLI for inspecting TLS certificates, auditi
 go install github.com/patrickgwsmith/mainspring@latest
 ```
 
-## Cheatsheet
-
-```sh
-mainspring inspect example.com                      # full report for one domain
-mainspring inspect example.com --pin <sha256-hex>   # check against an out-of-band cert fingerprint
-mainspring inspect example.com --connect-ip 203.0.113.10   # skip DNS, dial a known IP
-mainspring survey vercel.com cloudflare.com         # worst-first table for many domains
-cat domains.txt | mainspring survey                 # domains from stdin
-mainspring resolve example.com                      # compare Cloudflare, Google, Quad9 and Cisco DoH answers
-mainspring inspect example.com --data-dir ./data    # record an observation to history
-mainspring history --data-dir ./data example.com    # show past observations and changes
-```
-
-Add `--json` for machine-readable output and `--strict-pqc` to treat RSA/P-384 stopgaps as critical.
-
 ## Survey examples
 
 These commands audit the companies' listed domains, which may use different TLS settings from their customer services.
@@ -65,6 +50,21 @@ mainspring survey apnews.com bbc.com cnn.com economist.com ft.com \
 mainspring survey australia.gov.au canada.ca cisa.gov gov.uk \
   service.nsw.gov.au usa.gov
 ```
+
+## Cheatsheet
+
+```sh
+mainspring inspect example.com                      # full report for one domain
+mainspring inspect example.com --pin <sha256-hex>   # check against an out-of-band cert fingerprint
+mainspring inspect example.com --connect-ip 203.0.113.10   # skip DNS, dial a known IP
+mainspring survey vercel.com cloudflare.com         # worst-first table for many domains
+cat domains.txt | mainspring survey                 # domains from stdin
+mainspring resolve example.com                      # compare Cloudflare, Google, Quad9 and Cisco DoH answers
+mainspring inspect example.com --data-dir ./data    # record an observation to history
+mainspring history --data-dir ./data example.com    # show past observations and changes
+```
+
+Add `--json` for machine-readable output and `--strict-pqc` to treat RSA/P-384 stopgaps as critical.
 
 ## Why
 

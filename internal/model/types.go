@@ -143,38 +143,38 @@ type CertInfo struct {
 
 // KeyExchangeInfo captures the negotiated TLS key exchange group and risk.
 type KeyExchangeInfo struct {
-	CurveID    uint16   `json:"curve_id"`
-	Name       string   `json:"name"`
-	PostQuantum bool    `json:"post_quantum"`
-	Hybrid     bool     `json:"hybrid"`
-	Risk       Severity `json:"risk"`
-	Detail     string   `json:"detail"`
+	CurveID     uint16   `json:"curve_id"`
+	Name        string   `json:"name"`
+	PostQuantum bool     `json:"post_quantum"`
+	Hybrid      bool     `json:"hybrid"`
+	Risk        Severity `json:"risk"`
+	Detail      string   `json:"detail"`
 }
 
 // ProbeResult captures a single TLS connection inspection to a specific IP.
 type ProbeResult struct {
-	ResolverSources    []string        `json:"resolver_sources,omitempty"`
-	DialAddress        string          `json:"dial_address"`
-	RemoteIP           string          `json:"remote_ip"`
-	ServerName         string          `json:"server_name"`
-	Error              string          `json:"error,omitempty"`
-	LatencyMS          int64           `json:"latency_ms"`
-	TLSVersion         string          `json:"tls_version,omitempty"`
-	CipherSuite        string          `json:"cipher_suite,omitempty"`
-	ALPN               string          `json:"alpn,omitempty"`
-	ECHAccepted        bool            `json:"ech_accepted,omitempty"`
-	HelloRetryRequest  bool            `json:"hello_retry_request,omitempty"`
-	OCSPStapled        bool            `json:"ocsp_stapled,omitempty"`
-	KeyExchange        KeyExchangeInfo `json:"key_exchange"`
-	SystemChainVerified bool           `json:"system_chain_verified"`
-	SystemVerifyError  string          `json:"system_verify_error,omitempty"`
-	PeerCertificates   []CertInfo      `json:"peer_certificates,omitempty"`
-	VerifiedRoot       *CertInfo       `json:"verified_root,omitempty"`
-	HandshakeSCTs      []SCTInfo       `json:"handshake_scts,omitempty"`
-	DistinctCTLogs     int             `json:"distinct_ct_logs"`
-	LeafSHA256         string          `json:"leaf_sha256,omitempty"`
-	LeafSPKISHA256     string          `json:"leaf_spki_sha256,omitempty"`
-	Findings           []Finding       `json:"findings,omitempty"`
+	ResolverSources     []string        `json:"resolver_sources,omitempty"`
+	DialAddress         string          `json:"dial_address"`
+	RemoteIP            string          `json:"remote_ip"`
+	ServerName          string          `json:"server_name"`
+	Error               string          `json:"error,omitempty"`
+	LatencyMS           int64           `json:"latency_ms"`
+	TLSVersion          string          `json:"tls_version,omitempty"`
+	CipherSuite         string          `json:"cipher_suite,omitempty"`
+	ALPN                string          `json:"alpn,omitempty"`
+	ECHAccepted         bool            `json:"ech_accepted,omitempty"`
+	HelloRetryRequest   bool            `json:"hello_retry_request,omitempty"`
+	OCSPStapled         bool            `json:"ocsp_stapled,omitempty"`
+	KeyExchange         KeyExchangeInfo `json:"key_exchange"`
+	SystemChainVerified bool            `json:"system_chain_verified"`
+	SystemVerifyError   string          `json:"system_verify_error,omitempty"`
+	PeerCertificates    []CertInfo      `json:"peer_certificates,omitempty"`
+	VerifiedRoot        *CertInfo       `json:"verified_root,omitempty"`
+	HandshakeSCTs       []SCTInfo       `json:"handshake_scts,omitempty"`
+	DistinctCTLogs      int             `json:"distinct_ct_logs"`
+	LeafSHA256          string          `json:"leaf_sha256,omitempty"`
+	LeafSPKISHA256      string          `json:"leaf_spki_sha256,omitempty"`
+	Findings            []Finding       `json:"findings,omitempty"`
 }
 
 // DNSSECAlgInfo reports a DNSSEC algorithm observed via DNSKEY/RRSIG records.
@@ -202,20 +202,20 @@ type ResolverResult struct {
 
 // ResolveSummary aggregates multi-resolver responses and quorum evaluation.
 type ResolveSummary struct {
-	Host             string           `json:"host"`
-	QueriedAt        time.Time        `json:"queried_at"`
-	Resolvers        []ResolverResult `json:"resolvers"`
-	HealthyCount     int              `json:"healthy_count"`
-	QuorumRequired   int              `json:"quorum_required"`
-	DistinctIPs      []string         `json:"distinct_ips,omitempty"`
-	IPAgreement      map[string]int   `json:"ip_agreement,omitempty"`
-	ExactMatch       bool             `json:"exact_match"`
-	HasCommonIP      bool             `json:"has_common_ip"`
-	CommonIPs        []string         `json:"common_ips,omitempty"`
-	QuorumIPs        []string         `json:"quorum_ips,omitempty"`
-	Disagreement     bool             `json:"disagreement"`
-	QuorumMet        bool             `json:"quorum_met"`
-	Findings         []Finding        `json:"findings,omitempty"`
+	Host           string           `json:"host"`
+	QueriedAt      time.Time        `json:"queried_at"`
+	Resolvers      []ResolverResult `json:"resolvers"`
+	HealthyCount   int              `json:"healthy_count"`
+	QuorumRequired int              `json:"quorum_required"`
+	DistinctIPs    []string         `json:"distinct_ips,omitempty"`
+	IPAgreement    map[string]int   `json:"ip_agreement,omitempty"`
+	ExactMatch     bool             `json:"exact_match"`
+	HasCommonIP    bool             `json:"has_common_ip"`
+	CommonIPs      []string         `json:"common_ips,omitempty"`
+	QuorumIPs      []string         `json:"quorum_ips,omitempty"`
+	Disagreement   bool             `json:"disagreement"`
+	QuorumMet      bool             `json:"quorum_met"`
+	Findings       []Finding        `json:"findings,omitempty"`
 }
 
 // PinCheckStatus reports how observed certificates matched an expected pin.
@@ -232,22 +232,22 @@ type PinCheckStatus struct {
 
 // Observation records a point-in-time local observation in history.jsonl.
 type Observation struct {
-	Timestamp          time.Time           `json:"timestamp"`
-	Command            string              `json:"command"`
-	Target             string              `json:"target"`
-	ResolvedIPs        []string            `json:"resolved_ips,omitempty"`
-	ResolverIPs        map[string][]string `json:"resolver_ips,omitempty"`
-	LeafSHA256s        []string            `json:"leaf_sha256s,omitempty"`
-	LeafSPKISHA256s    []string            `json:"leaf_spki_sha256s,omitempty"`
-	ChainSHA256s       []string            `json:"chain_sha256s,omitempty"`
-	KeyExchanges       []string            `json:"key_exchanges,omitempty"`
-	PinStatus          string              `json:"pin_status,omitempty"`
-	CertDisagreement   bool                `json:"cert_disagreement"`
-	IPDisagreement     bool                `json:"ip_disagreement"`
-	CriticalCount      int                 `json:"critical_count"`
-	WarnCount          int                 `json:"warn_count"`
-	StopgapCount       int                 `json:"stopgap_count"`
-	FindingCodes       []string            `json:"finding_codes,omitempty"`
+	Timestamp        time.Time           `json:"timestamp"`
+	Command          string              `json:"command"`
+	Target           string              `json:"target"`
+	ResolvedIPs      []string            `json:"resolved_ips,omitempty"`
+	ResolverIPs      map[string][]string `json:"resolver_ips,omitempty"`
+	LeafSHA256s      []string            `json:"leaf_sha256s,omitempty"`
+	LeafSPKISHA256s  []string            `json:"leaf_spki_sha256s,omitempty"`
+	ChainSHA256s     []string            `json:"chain_sha256s,omitempty"`
+	KeyExchanges     []string            `json:"key_exchanges,omitempty"`
+	PinStatus        string              `json:"pin_status,omitempty"`
+	CertDisagreement bool                `json:"cert_disagreement"`
+	IPDisagreement   bool                `json:"ip_disagreement"`
+	CriticalCount    int                 `json:"critical_count"`
+	WarnCount        int                 `json:"warn_count"`
+	StopgapCount     int                 `json:"stopgap_count"`
+	FindingCodes     []string            `json:"finding_codes,omitempty"`
 }
 
 // ObservationDiff describes changes compared to the previous local observation.

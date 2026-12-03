@@ -21,6 +21,51 @@ mainspring history --data-dir ./data example.com    # show past observations and
 
 Add `--json` for machine-readable output and `--strict-pqc` to treat RSA/P-384 stopgaps as critical.
 
+## Survey examples
+
+These commands audit the companies' listed domains, which may use different TLS settings from their customer services.
+
+### Technology & AI
+
+```sh
+mainspring survey amazon.com anthropic.com apple.com chatgpt.com claude.ai \
+  google.com meta.com microsoft.com mistral.ai netflix.com nvidia.com \
+  openai.com perplexity.ai tesla.com x.ai
+```
+
+### Hosting & CDNs
+
+```sh
+mainspring survey akamai.com aws.amazon.com cloudflare.com digitalocean.com \
+  fastly.com fly.io github.io google.com heroku.com hetzner.com netlify.com \
+  pages.dev railway.com render.com supabase.com vercel.com workers.dev
+```
+
+### Finance & Payments
+
+```sh
+mainspring survey adyen.com americanexpress.com bankofamerica.com \
+  barclays.co.uk blackrock.com bloomberg.com chase.com citi.com coinbase.com \
+  commbank.com.au fidelity.com goldmansachs.com hsbc.com jpmorgan.com \
+  mastercard.com morganstanley.com nab.com.au nasdaq.com nyse.com paypal.com \
+  professional.bloomberg.com revolut.com schwab.com stripe.com ubs.com \
+  vanguard.com visa.com wellsfargo.com wise.com
+```
+
+### News & Media
+
+```sh
+mainspring survey apnews.com bbc.com cnn.com economist.com ft.com \
+  nytimes.com reuters.com theguardian.com washingtonpost.com wsj.com
+```
+
+### Government & Public Services
+
+```sh
+mainspring survey australia.gov.au canada.ca cisa.gov gov.uk \
+  service.nsw.gov.au usa.gov
+```
+
 ## Why
 
 Under a threat model where 256-bit elliptic curves (P-256, X25519, Ed25519) may be weakened or broken—and RSA / larger curves are only interim stopgaps—classical X.509 chains, Certificate Transparency logs, and DNSSEC signatures (frequently ECDSA P-256 alg 13 or RSA) cannot be treated as sole sources of trust.
@@ -63,22 +108,6 @@ Flags: `--json`, `--data-dir`, `--strict-pqc`.
 mainspring survey vercel.com cloudflare.com render.com
 printf "vercel.com\ncloudflare.com\n" | mainspring survey
 mainspring survey vercel.com cloudflare.com --json
-```
-
-Survey common hosting platforms and CDNs:
-
-```sh
-mainspring survey akamai.com aws.amazon.com cloudflare.com digitalocean.com \
-  fastly.com fly.io github.io google.com heroku.com hetzner.com netlify.com \
-  pages.dev railway.com render.com supabase.com vercel.com workers.dev
-```
-
-Survey big tech and AI companies:
-
-```sh
-mainspring survey amazon.com anthropic.com apple.com chatgpt.com claude.ai \
-  google.com meta.com microsoft.com mistral.ai netflix.com nvidia.com \
-  openai.com perplexity.ai tesla.com x.ai
 ```
 
 ### `resolve <domain>`

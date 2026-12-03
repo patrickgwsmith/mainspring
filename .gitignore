@@ -1,0 +1,4 @@
+/mainspring
+*.test
+*.out
+.DS_Store
